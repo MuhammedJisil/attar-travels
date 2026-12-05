@@ -1224,8 +1224,7 @@ export default function BookingModal({
                   <option value="In Process">⏳ In Process</option>
                   <option value="Completed">🏁 Completed</option>
                   <option value="Cancelled">❌ Cancelled</option>
-                  <option value="Refund Pending">⏳ Refund Pending</option>
-                  <option value="Refunded">💸 Refunded</option>
+                  <option value="Cancelled & Refund">💸 Cancelled &amp; Refund</option>
                 </select>
               </div>
 

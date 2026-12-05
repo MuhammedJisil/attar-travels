@@ -217,10 +217,8 @@ export default function CustomerDrawer({
                         )}
                         {isCancelled ? (
                           <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                            booking.status === "Refunded"
+                            /refund/i.test(booking.status)
                               ? "bg-purple-100 text-purple-800 border-purple-200"
-                              : booking.status === "Refund Pending"
-                              ? "bg-orange-100 text-orange-800 border-orange-200"
                               : "bg-rose-100 text-rose-700 border-rose-200"
                           }`}>
                             {booking.status}

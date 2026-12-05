@@ -223,11 +223,7 @@ export default function BookingList({
   const filteredBookings = useMemo(() => {
     return bookings.filter((b) => {
       if (selectedService !== "all" && b.serviceTypeId !== selectedService) return false;
-      if (selectedStatus === "cancelled_refund") {
-        if (!b.status || !/cancel|refund/i.test(b.status)) return false;
-      } else if (selectedStatus !== "all" && b.status !== selectedStatus) {
-        return false;
-      }
+      if (selectedStatus !== "all" && b.status !== selectedStatus) return false;
 
       // Agent filter
       if (selectedAgent !== "all") {
@@ -406,10 +402,8 @@ export default function BookingList({
             <option value="Rescheduled / Postponed">Rescheduled / Postponed</option>
             <option value="In Process">In Process</option>
             <option value="Completed">Completed</option>
-            <option value="cancelled_refund">Cancelled &amp; Refund (All)</option>
             <option value="Cancelled">Cancelled</option>
-            <option value="Refund Pending">Refund Pending</option>
-            <option value="Refunded">Refunded</option>
+            <option value="Cancelled & Refund">Cancelled &amp; Refund</option>
           </select>
 
           {/* Export to PDF Button */}
@@ -506,10 +500,8 @@ export default function BookingList({
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {diff.isCancelled ? (
                       <span className={`font-semibold ${
-                        /refunded/i.test(b.status)
+                        /refund/i.test(b.status)
                           ? "text-purple-600 dark:text-purple-400"
-                          : /refund/i.test(b.status)
-                          ? "text-orange-600 dark:text-orange-400"
                           : "text-rose-600 dark:text-rose-400"
                       }`}>
                         {b.status}
@@ -956,9 +948,7 @@ export default function BookingList({
                                 ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
                                 : b.status === "Cancelled"
                                 ? "bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
-                                : b.status === "Refund Pending"
-                                ? "bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 border border-orange-300 dark:border-orange-800"
-                                : b.status === "Refunded"
+                                : /refund/i.test(b.status)
                                 ? "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
                                 : b.status === "Completed"
                                 ? "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
