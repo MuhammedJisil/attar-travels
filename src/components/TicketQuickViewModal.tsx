@@ -44,7 +44,7 @@ export default function TicketQuickViewModal({
   const { travelDate: effectiveTravelDate, returnDate: effectiveReturnDate } = resolveBookingDates(booking);
   const diff = getServiceTimeline(effectiveTravelDate, booking.serviceType?.name, effectiveReturnDate, booking.status);
   const isDelay = booking.status === "Flight Delayed" || booking.status === "Rescheduled / Postponed";
-  const isCancelled = Boolean(booking.status && /cancel/i.test(booking.status));
+  const isCancelled = Boolean(booking.status && /cancel|refund/i.test(booking.status));
 
   return (
     <div className="no-print print:hidden fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-900/60 backdrop-blur-sm animate-fadeIn">
@@ -85,7 +85,11 @@ export default function TicketQuickViewModal({
             <div className="flex items-center gap-1">
               <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-400">Status:</span>
               <span className={`px-2.5 py-1 rounded-full text-xs font-bold ${
-                isCancelled
+                booking.status === "Refunded"
+                  ? "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
+                  : booking.status === "Refund Pending"
+                  ? "bg-orange-100 dark:bg-orange-950/60 text-orange-800 dark:text-orange-300 border border-orange-300 dark:border-orange-800"
+                  : isCancelled
                   ? "bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
                   : isDelay
                   ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700"

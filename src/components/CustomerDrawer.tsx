@@ -185,7 +185,7 @@ export default function CustomerDrawer({
                 const diff = getServiceTimeline(effectiveTravelDate, booking.serviceType?.name, effectiveReturnDate, booking.status);
                 const isDelayed =
                   booking.status === "Flight Delayed" || booking.status === "Rescheduled / Postponed";
-                const isCancelled = Boolean(booking.status && /cancel/i.test(booking.status));
+                const isCancelled = Boolean(booking.status && /cancel|refund/i.test(booking.status));
                 const custom = extractCustomFieldValues(booking.notes);
                 const agent = Object.entries(custom).find(([k]) => /agent/i.test(k))?.[1];
 
@@ -216,8 +216,14 @@ export default function CustomerDrawer({
                           </span>
                         )}
                         {isCancelled ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-rose-100 text-rose-700 border border-rose-200">
-                            Cancelled
+                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                            booking.status === "Refunded"
+                              ? "bg-purple-100 text-purple-800 border-purple-200"
+                              : booking.status === "Refund Pending"
+                              ? "bg-orange-100 text-orange-800 border-orange-200"
+                              : "bg-rose-100 text-rose-700 border-rose-200"
+                          }`}>
+                            {booking.status}
                           </span>
                         ) : (
                           <span

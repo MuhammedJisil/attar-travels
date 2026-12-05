@@ -1,5 +1,5 @@
 import { ServiceType } from "./types";
-import { formatBookingNo, calculateReportingTime, formatFlightTimeDisplay } from "./date-utils";
+import { formatBookingNo, calculateReportingTime, formatFlightTimeDisplay, formatDate } from "./date-utils";
 
 export type ServiceTemplateType =
   | "flight"
@@ -762,12 +762,10 @@ export function resolveBookingDates(b?: {
     let effectiveDate: string | null = null;
     if (customCourierDate && customCourierDate.trim()) {
       effectiveDate = customCourierDate.trim();
-    } else if (b.issueDate) {
-      effectiveDate = typeof b.issueDate === "string" ? b.issueDate : (b.issueDate instanceof Date ? b.issueDate.toISOString() : String(b.issueDate));
-    } else if (b.submissionDate) {
-      effectiveDate = typeof b.submissionDate === "string" ? b.submissionDate : (b.submissionDate instanceof Date ? b.submissionDate.toISOString() : String(b.submissionDate));
     } else if (b.travelDate) {
       effectiveDate = typeof b.travelDate === "string" ? b.travelDate : (b.travelDate instanceof Date ? b.travelDate.toISOString() : String(b.travelDate));
+    } else if (b.submissionDate) {
+      effectiveDate = typeof b.submissionDate === "string" ? b.submissionDate : (b.submissionDate instanceof Date ? b.submissionDate.toISOString() : String(b.submissionDate));
     }
 
     return {
@@ -792,8 +790,6 @@ export function resolveBookingDates(b?: {
     travelDate = customTravel.trim();
   } else if (b.travelDate) {
     travelDate = typeof b.travelDate === "string" ? b.travelDate : (b.travelDate instanceof Date ? b.travelDate.toISOString() : String(b.travelDate));
-  } else if (b.issueDate) {
-    travelDate = typeof b.issueDate === "string" ? b.issueDate : (b.issueDate instanceof Date ? b.issueDate.toISOString() : String(b.issueDate));
   }
 
   // Return date logic:
@@ -885,6 +881,17 @@ export function resolveFlightTimes(
 }
 
 /**
+ * Converts a human-readable custom field name (e.g. "Baggage allowance") into a clean WhatsApp tag key ("baggage_allowance")
+ */
+export function toFieldPlaceholderKey(fieldName: string): string {
+  return fieldName
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+/**
  * Format customized WhatsApp message template using booking data and agency settings
  */
 export function formatCustomWhatsAppMessage(
@@ -906,7 +913,7 @@ export function formatCustomWhatsAppMessage(
     status?: string | null;
     notes?: string | null;
     customer?: { name?: string | null; phone?: string | null } | null;
-    serviceType?: { name?: string | null; code?: string | null } | null;
+    serviceType?: { name?: string | null; code?: string | null; description?: string | null } | null;
   },
   agency?: { agencyName?: string | null; phone?: string | null } | null
 ): string {
@@ -917,6 +924,7 @@ export function formatCustomWhatsAppMessage(
   const bookingNo = formatBookingNo(booking.bookingNo) || "N/A";
   const serviceName = booking.serviceType?.name || "Service";
   const custom = extractCustomFieldValues(booking.notes);
+  const serviceConfig = getServiceFieldConfig(booking.serviceType as any);
 
   const isFlight = isFlightOrTravelService(booking.serviceType as any);
   const isFakeAutoPnr = !isFlight && booking.pnr && /^(CCJ|ATT|TRV)-\d+$/i.test(booking.pnr);
@@ -962,7 +970,46 @@ export function formatCustomWhatsAppMessage(
     ? new Date((booking as any).dueDate).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" })
     : "Immediate";
 
-  return template
+  // Build lookup dictionary for ALL dynamic custom fields (e.g. {baggage_allowance}, {other_services}, {agent_name})
+  const dynamicValues: Record<string, string> = {};
+  const configuredSlugs = new Set<string>();
+
+  for (const [k, rawVal] of Object.entries(custom)) {
+    const trimmed = String(rawVal || "").trim();
+    const formatted = /^\d{4}-\d{2}-\d{2}$/.test(trimmed) ? formatDate(trimmed) : (trimmed || "—");
+    dynamicValues[k.trim().toLowerCase()] = formatted;
+    const slug = toFieldPlaceholderKey(k);
+    if (slug) dynamicValues[slug] = formatted;
+  }
+
+  for (const fld of serviceConfig.customFields || []) {
+    const rawKey = fld.name.trim().toLowerCase();
+    const slug = toFieldPlaceholderKey(fld.name);
+    if (rawKey) configuredSlugs.add(rawKey);
+    if (slug) configuredSlugs.add(slug);
+
+    if (dynamicValues[slug] === undefined && dynamicValues[rawKey] === undefined) {
+      let fallback = "";
+      if (rawKey.includes("flight no") || rawKey.includes("flight number") || rawKey.includes("train no") || rawKey.includes("bus no")) {
+        fallback = booking.flightNo || "";
+      } else if (rawKey.includes("pnr") || rawKey.includes("arn") || rawKey.includes("tracking")) {
+        fallback = pnrVal !== "—" ? pnrVal : "";
+      } else if (rawKey.includes("sector") || rawKey.includes("route") || rawKey.includes("destination")) {
+        fallback = routeVal !== "—" ? routeVal : "";
+      } else if (rawKey.includes("portal") || rawKey.includes("supplier")) {
+        fallback = portalVal !== "—" ? portalVal : "";
+      } else if (rawKey.includes("return") || rawKey.includes("check-out")) {
+        fallback = returnDateVal !== "—" ? returnDateVal : "";
+      } else if (rawKey.includes("date")) {
+        fallback = dateVal !== "—" ? dateVal : "";
+      }
+      const val = fallback || "—";
+      if (rawKey) dynamicValues[rawKey] = val;
+      if (slug) dynamicValues[slug] = val;
+    }
+  }
+
+  const replaced = template
     .replace(/{customer_name}/gi, customerName)
     .replace(/{agency_name}/gi, agencyName)
     .replace(/{agency_phone}/gi, agencyPhone)
@@ -1002,4 +1049,14 @@ export function formatCustomWhatsAppMessage(
     .replace(/{alert_notes}/gi, alertNotesVal)
     .replace(/{delay_reason}/gi, alertNotesVal)
     .replace(/{due_date}/gi, dueDateVal);
+
+  // Replace any custom field placeholders (e.g. {baggage_allowance}, {other_services})
+  return replaced.replace(/\{([^{}]+)\}/g, (fullMatch, rawTag) => {
+    const cleanRaw = rawTag.trim().toLowerCase();
+    const slug = toFieldPlaceholderKey(rawTag);
+    if (dynamicValues[cleanRaw] !== undefined) return dynamicValues[cleanRaw];
+    if (dynamicValues[slug] !== undefined) return dynamicValues[slug];
+    if (configuredSlugs.has(cleanRaw) || configuredSlugs.has(slug)) return "—";
+    return fullMatch;
+  });
 }

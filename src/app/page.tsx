@@ -44,6 +44,8 @@ export default function HomePage() {
   const [settings, setSettings] = useState<AgencySettings>(initialAgencySettings);
 
   const [loading, setLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [refreshSuccess, setRefreshSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Modals state
@@ -129,19 +131,24 @@ export default function HomePage() {
   }, []);
 
   // Fetch all core travels data
-  const fetchData = useCallback(async (isInitial = false) => {
+  const fetchData = useCallback(async (isInitial = false, isManualRefresh = false) => {
     try {
       if (isInitial) setLoading(true);
+      if (isManualRefresh) {
+        setIsRefreshing(true);
+        setRefreshSuccess(false);
+      }
       setError(null);
 
+      const bust = isManualRefresh ? `?t=${Date.now()}` : "";
       const reqHeaders = { "Cache-Control": "no-cache, no-store, must-revalidate", Pragma: "no-cache" };
 
       const [resBookings, resCustomers, resServices, resSettings, resDb] = await Promise.all([
-        fetch("/api/bookings", { cache: "no-store", headers: reqHeaders }),
-        fetch("/api/customers", { cache: "no-store", headers: reqHeaders }),
-        fetch("/api/services", { cache: "no-store", headers: reqHeaders }),
-        fetch("/api/settings", { cache: "no-store", headers: reqHeaders }),
-        fetch("/api/db-status", { cache: "no-store", headers: reqHeaders }).catch(() => null),
+        fetch(`/api/bookings${bust}`, { cache: "no-store", headers: reqHeaders }),
+        fetch(`/api/customers${bust}`, { cache: "no-store", headers: reqHeaders }),
+        fetch(`/api/services${bust}`, { cache: "no-store", headers: reqHeaders }),
+        fetch(`/api/settings${bust}`, { cache: "no-store", headers: reqHeaders }),
+        fetch(`/api/db-status${bust}`, { cache: "no-store", headers: reqHeaders }).catch(() => null),
       ]);
 
       if (resDb && resDb.ok) {
@@ -165,10 +172,16 @@ export default function HomePage() {
         const data = await resSettings.json();
         setSettings(data);
       }
+
+      if (isManualRefresh) {
+        setRefreshSuccess(true);
+        setTimeout(() => setRefreshSuccess(false), 1800);
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "Failed to load travels data");
     } finally {
       setLoading(false);
+      setIsRefreshing(false);
     }
   }, []);
 
@@ -206,7 +219,7 @@ export default function HomePage() {
 
   // Urgent alerts count for header badge (Today departures/appointments/returns + delays)
   const urgentCount = bookings.filter((b) => {
-    if (b.status && /cancel/i.test(b.status)) return false;
+    if (b.status && /cancel|refund/i.test(b.status)) return false;
     const isTravel = isFlightOrTravelService(b.serviceType);
     const isPassport =
       b.serviceType?.code === "PASSPORT" ||
@@ -225,7 +238,7 @@ export default function HomePage() {
   // Filter bookings based on activeFilter
   const filteredBookings = bookings.filter((b) => {
     if (activeFilter === "all") return true;
-    if (b.status && /cancel/i.test(b.status)) return false;
+    if (b.status && /cancel|refund/i.test(b.status)) return false;
 
     const isTravel = isFlightOrTravelService(b.serviceType);
     const isPassport =
@@ -418,12 +431,18 @@ export default function HomePage() {
 
               <div className="flex items-center gap-2">
                 <button
-                  onClick={() => fetchData()}
-                  disabled={loading}
-                  className="p-2 text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl transition hover:shadow-xs"
+                  type="button"
+                  onClick={() => fetchData(false, true)}
+                  disabled={loading || isRefreshing}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-2 border rounded-xl transition hover:shadow-xs active:scale-95 text-xs font-semibold cursor-pointer ${
+                    refreshSuccess
+                      ? "bg-emerald-50 dark:bg-emerald-950/50 border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300"
+                      : "text-slate-600 dark:text-slate-300 hover:text-sky-600 dark:hover:text-sky-400 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800"
+                  }`}
                   title="Refresh Data"
                 >
-                  <RefreshCw size={16} className={loading ? "animate-spin" : ""} />
+                  <RefreshCw size={16} className={loading || isRefreshing ? "animate-spin text-sky-500" : ""} />
+                  {refreshSuccess && <span>Updated</span>}
                 </button>
 
                 <button

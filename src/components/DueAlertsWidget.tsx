@@ -38,8 +38,8 @@ export default function DueAlertsWidget({
   let visaAlertCount = 0;
 
   bookings.forEach((b) => {
-    // If booking is cancelled, do not trigger any departure, timeline, or follow-up alert
-    if (b.status && /cancel/i.test(b.status)) {
+    // If booking is cancelled or refund, do not trigger any departure, timeline, or follow-up alert
+    if (b.status && /cancel|refund/i.test(b.status)) {
       return;
     }
 

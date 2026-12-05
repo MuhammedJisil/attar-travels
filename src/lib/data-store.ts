@@ -746,7 +746,7 @@ export async function createBooking(data: Partial<Booking>): Promise<Booking> {
     bookingNo,
     customerId: data.customerId || "",
     serviceTypeId: data.serviceTypeId || "",
-    issueDate: data.issueDate || new Date().toISOString(),
+    issueDate: data.issueDate || null,
     travelDate: data.travelDate || null,
     returnDate: data.returnDate || null,
     sector: data.sector || "",

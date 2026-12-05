@@ -196,6 +196,10 @@ export default function BookingModal({
             } else {
               delete mergedCustom[f.name];
             }
+          } else if (low.includes("issue") && !low.includes("dispatch")) {
+            if (booking.issueDate) {
+              mergedCustom[f.name] = String(booking.issueDate).substring(0, 10);
+            }
           } else if (low.includes("date") || low.includes("travel") || low.includes("journey")) {
             if (effTravel) {
               mergedCustom[f.name] = effTravel.substring(0, 10);
@@ -307,6 +311,7 @@ export default function BookingModal({
         throw new Error("Please select a service type.");
       }
 
+      let resolvedIssueDate = issueDate ? issueDate.trim() : "";
       let resolvedSector = sector.trim();
       let resolvedFlightNo = flightNo.trim();
       let resolvedPnr = pnr.trim() ? pnr.trim().toUpperCase() : "";
@@ -330,17 +335,19 @@ export default function BookingModal({
           resolvedPassportNo = val;
         } else if (low.includes("submission date") || low.includes("applied date")) {
           resolvedSubmissionDate = val;
-        } else if (low.includes("expiry date") || low.includes("validity date")) {
+        } else if (low.includes("expiry date") || low.includes("validity date") || low.includes("expiry")) {
           resolvedExpiryDate = val;
         } else if (low.includes("return") || low.includes("check-out") || low.includes("end date")) {
           resolvedReturnDate = val;
+        } else if (low.includes("issue") && !low.includes("dispatch") && !low.includes("booking / dispatch")) {
+          resolvedIssueDate = val;
         } else if (low.includes("dep") && (low.includes("time") || low.includes("flight") || low.includes("departure"))) {
           depTime = val ? formatFlightTrainTime(val) : "";
         } else if ((low.includes("arr") || low.includes("arriv")) && (low.includes("time") || low.includes("flight") || low.includes("arrival") || low.includes("arrivel"))) {
           arrTime = val ? formatFlightTrainTime(val) : "";
         } else if (low.includes("time") || low.includes("reporting")) {
           genericTime = val ? formatFlightTrainTime(val) : "";
-        } else if (low.includes("date") && !low.includes("expiry") && !low.includes("submission") && !low.includes("return") && !low.includes("issue")) {
+        } else if (low.includes("date") && !low.includes("expiry") && !low.includes("submission") && !low.includes("return") && !low.includes("due") && !low.includes("birth")) {
           resolvedTravelDate = val;
         } else if (low.includes("pnr") || low.includes("tracking") || low.includes("consignment") || low.includes("awb") || low.includes("waybill") || low.includes("arn") || low.includes("reference") || low.includes("file number") || low.includes("confirmation")) {
           resolvedPnr = val ? val.toUpperCase() : "";
@@ -389,24 +396,18 @@ export default function BookingModal({
         delete customFieldValues["Agent / Staff Name"];
       }
 
-      // Set travel & return date appropriately per service type
+      // Never force today's date or issueDate onto cleared travel/appointment/dispatch dates across any service
       const currentService = serviceTypes.find((s) => s.id === selectedServiceId);
       const isCurrentFlight = isFlightOrTravelService(currentService);
 
       if (!isCurrentFlight) {
-        resolvedTravelDate = issueDate || "";
         resolvedReturnDate = "";
-      } else {
-        // Flight service: default travel date only on fresh creation; if editing, respect explicit clearing
-        if (!resolvedTravelDate && !booking) {
-          resolvedTravelDate = issueDate || new Date().toISOString().substring(0, 10);
-        }
       }
 
       const payload = {
         customerId: finalCustomerId,
         serviceTypeId: selectedServiceId,
-        issueDate: issueDate || null,
+        issueDate: resolvedIssueDate || null,
         travelDate: resolvedTravelDate || null,
         returnDate: resolvedReturnDate || null,
         sector: resolvedSector || null,
@@ -659,12 +660,24 @@ export default function BookingModal({
                           <Calendar size={13} className="text-sky-600 dark:text-sky-400" />
                           Booking / Issue Date
                         </label>
-                        <input
-                          type="date"
-                          value={issueDate}
-                          onChange={(e) => setIssueDate(e.target.value)}
-                          className="p-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white text-xs font-medium"
-                        />
+                        <div className="flex items-center gap-1.5">
+                          <input
+                            type="date"
+                            value={issueDate}
+                            onChange={(e) => setIssueDate(e.target.value)}
+                            className="p-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white text-xs font-medium"
+                          />
+                          {issueDate && (
+                            <button
+                              type="button"
+                              onClick={() => setIssueDate("")}
+                              className="px-2 py-1 text-[10px] font-semibold rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 transition"
+                              title="Clear Booking / Issue Date"
+                            >
+                              Clear
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -751,6 +764,30 @@ export default function BookingModal({
                                       {p.label}
                                     </button>
                                   ))}
+                                  {val && (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setCustomFieldValues((prev) => ({ ...prev, [fld.name]: "" }));
+                                        const low = fld.name.toLowerCase();
+                                        if (low.includes("return") || low.includes("check-out") || low.includes("end date")) {
+                                          setReturnDate("");
+                                        } else if (low.includes("expiry")) {
+                                          setExpiryDate("");
+                                        } else if (low.includes("submission") || low.includes("applied")) {
+                                          setSubmissionDate("");
+                                        } else if (low.includes("issue") && !low.includes("dispatch")) {
+                                          setIssueDate("");
+                                        } else {
+                                          setTravelDate("");
+                                        }
+                                      }}
+                                      className="px-1 py-0.5 rounded bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 font-semibold"
+                                      title={`Clear ${fld.name}`}
+                                    >
+                                      Clear
+                                    </button>
+                                  )}
                                 </div>
                               </div>
                               <input
@@ -767,7 +804,7 @@ export default function BookingModal({
                                     setSubmissionDate(dateVal);
                                   } else if (low.includes("return") || low.includes("check-out") || low.includes("end date")) {
                                     setReturnDate(dateVal);
-                                  } else if (low.includes("issue") || low.includes("booking date")) {
+                                  } else if (low.includes("issue") && !low.includes("dispatch")) {
                                     setIssueDate(dateVal);
                                   } else {
                                     setTravelDate(dateVal);
@@ -1187,6 +1224,8 @@ export default function BookingModal({
                   <option value="In Process">⏳ In Process</option>
                   <option value="Completed">🏁 Completed</option>
                   <option value="Cancelled">❌ Cancelled</option>
+                  <option value="Refund Pending">⏳ Refund Pending</option>
+                  <option value="Refunded">💸 Refunded</option>
                 </select>
               </div>
 

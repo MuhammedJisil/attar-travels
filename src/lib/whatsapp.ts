@@ -63,8 +63,9 @@ export function createServiceReminderMessage(
 ): string {
   // If service has a configured custom WhatsApp template, use it!
   const serviceConfig = getServiceFieldConfig(booking.serviceType);
-  if (serviceConfig.whatsappTemplate && serviceConfig.whatsappTemplate.trim() !== "") {
-    return formatCustomWhatsAppMessage(serviceConfig.whatsappTemplate, booking, agency);
+  const customReminderTemplate = serviceConfig.whatsappTemplates?.reminder || serviceConfig.whatsappTemplate;
+  if (customReminderTemplate && customReminderTemplate.trim() !== "") {
+    return formatCustomWhatsAppMessage(customReminderTemplate, booking, agency);
   }
 
   const serviceName = booking.serviceType?.name || "Travel Service";

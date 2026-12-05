@@ -120,7 +120,7 @@ export function getServiceTimeline(
   label: string;
   badgeClass: string;
 } {
-  const isCancelled = Boolean(status && /cancel/i.test(status));
+  const isCancelled = Boolean(status && /cancel|refund/i.test(status));
   if (isCancelled) {
     return {
       days: 999,

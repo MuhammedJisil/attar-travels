@@ -33,6 +33,7 @@ import {
   getServiceDisplayDescription,
   ServiceFieldDefinition,
   CustomFieldDefinition,
+  toFieldPlaceholderKey,
 } from "@/lib/service-config";
 
 const DEFAULT_DELAY_TEMPLATE = `⚠️ *{service_name} STATUS UPDATE ALERT*
@@ -138,6 +139,28 @@ export default function ServiceManagementModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const waTextareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+
+  const insertWaTag = (tag: string) => {
+    const textarea = waTextareaRef.current;
+    if (textarea && typeof textarea.selectionStart === "number") {
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd ?? start;
+      const current = waTemplates[activeWaTab] || "";
+      const next = current.slice(0, start) + tag + current.slice(end);
+      setWaTemplates((prev) => ({ ...prev, [activeWaTab]: next }));
+      requestAnimationFrame(() => {
+        textarea.focus();
+        const cursor = start + tag.length;
+        textarea.setSelectionRange(cursor, cursor);
+      });
+    } else {
+      setWaTemplates((prev) => ({
+        ...prev,
+        [activeWaTab]: prev[activeWaTab] ? `${prev[activeWaTab]} ${tag}` : tag,
+      }));
+    }
+  };
 
   const resetForm = () => {
     setServiceName("");
@@ -941,6 +964,7 @@ export default function ServiceManagementModal({
                   <span>Supports markdown: *bold*, _italic_</span>
                 </div>
                 <textarea
+                  ref={waTextareaRef}
                   rows={8}
                   value={waTemplates[activeWaTab]}
                   onChange={(e) => {
@@ -953,7 +977,7 @@ export default function ServiceManagementModal({
               </div>
 
               {/* Dynamic tag chips */}
-              <div className="space-y-1.5">
+              <div className="space-y-2">
                 <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wider block">
                   Available Tag Placeholders (Click to insert):
                 </span>
@@ -961,13 +985,16 @@ export default function ServiceManagementModal({
                   {[
                     "{customer_name}",
                     "{service_name}",
+                    "{number}",
                     "{route}",
                     "{pnr}",
                     "{date}",
+                    "{return_date}",
                     "{time}",
                     "{departure_time}",
                     "{arrival_time}",
                     "{reporting_time}",
+                    "{passengers}",
                     "{portal}",
                     "{status}",
                     "{booking_no}",
@@ -982,18 +1009,59 @@ export default function ServiceManagementModal({
                     <button
                       key={tag}
                       type="button"
-                      onClick={() =>
-                        setWaTemplates((prev) => ({
-                          ...prev,
-                          [activeWaTab]: prev[activeWaTab] ? `${prev[activeWaTab]} ${tag}` : tag,
-                        }))
-                      }
+                      onClick={() => insertWaTag(tag)}
                       className="px-2 py-0.5 rounded-md bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-800 text-[10px] font-mono text-emerald-800 dark:text-emerald-300 hover:bg-emerald-100 dark:hover:bg-emerald-900/50 transition"
                     >
                       {tag}
                     </button>
                   ))}
                 </div>
+
+                {/* Auto-generated placeholders for all custom form fields (e.g. Baggage allowance, Other Services) */}
+                {(() => {
+                  const standardKeys = new Set([
+                    "customer_name", "service_name", "number", "route", "pnr", "date", "return_date",
+                    "time", "departure_time", "arrival_time", "reporting_time", "passengers", "portal",
+                    "status", "booking_no", "agency_name", "agency_phone", "total_amount", "paid_amount",
+                    "balance_due", "alert_notes", "due_date",
+                  ]);
+                  const customTags = customFields
+                    .filter((f) => f.name.trim() !== "")
+                    .map((f) => ({
+                      id: f.id,
+                      name: f.name.trim(),
+                      slug: toFieldPlaceholderKey(f.name),
+                      tag: `{${toFieldPlaceholderKey(f.name)}}`,
+                    }))
+                    .filter((item, idx, arr) =>
+                      item.slug &&
+                      !standardKeys.has(item.slug) &&
+                      arr.findIndex((x) => x.slug === item.slug) === idx
+                    );
+
+                  if (customTags.length === 0) return null;
+
+                  return (
+                    <div className="pt-1.5 border-t border-emerald-200/60 dark:border-emerald-800/60 space-y-1">
+                      <span className="text-[10px] font-bold text-sky-700 dark:text-sky-400 uppercase tracking-wider block">
+                        Custom Field Placeholders (From Your Form Fields Above):
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {customTags.map((ct) => (
+                          <button
+                            key={ct.id || ct.slug}
+                            type="button"
+                            onClick={() => insertWaTag(ct.tag)}
+                            title={`Insert "${ct.name}" value for each booking`}
+                            className="px-2 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 border border-sky-300 dark:border-sky-800 text-[10px] font-mono font-semibold text-sky-800 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition"
+                          >
+                            {ct.tag}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
