@@ -186,6 +186,8 @@ export default function BookingModal({
             mergedCustom[f.name] = formatFlightTrainTime(arrPart || (timeParts.length === 1 ? "" : depPart));
           } else if (low.includes("time") && booking.flightTime) {
             mergedCustom[f.name] = formatFlightTrainTime(depPart);
+          } else if ((low.includes("portal") || low.includes("supplier") || low.includes("issued from") || low.includes("booked")) && booking.portal) {
+            mergedCustom[f.name] = booking.portal;
           } else if (low.includes("expiry") && booking.expiryDate) {
             mergedCustom[f.name] = booking.expiryDate.substring(0, 10);
           } else if (low.includes("submission") && booking.submissionDate) {
@@ -196,18 +198,16 @@ export default function BookingModal({
             } else {
               delete mergedCustom[f.name];
             }
-          } else if (low.includes("issue") && !low.includes("dispatch")) {
+          } else if ((low.includes("issue date") || low.includes("issued date") || (low.includes("issue") && low.includes("date"))) && !low.includes("dispatch")) {
             if (booking.issueDate) {
               mergedCustom[f.name] = String(booking.issueDate).substring(0, 10);
             }
-          } else if (low.includes("date") || low.includes("travel") || low.includes("journey")) {
-            if (effTravel) {
+          } else if (f.type === "date" || low.includes("date") || low.includes("travel") || low.includes("journey")) {
+            if (effTravel && f.type === "date") {
               mergedCustom[f.name] = effTravel.substring(0, 10);
             }
           } else if ((low.includes("route") || low.includes("sector") || low.includes("destination") || low.includes("hotel") || low.includes("station")) && booking.sector) {
             mergedCustom[f.name] = booking.sector;
-          } else if ((low.includes("portal") || low.includes("supplier") || low.includes("booked")) && booking.portal) {
-            mergedCustom[f.name] = booking.portal;
           }
         }
       }
@@ -327,27 +327,47 @@ export default function BookingModal({
       let arrTime = "";
       let genericTime = "";
 
+      const svcConfig = getServiceFieldConfig(activeService);
+      const fieldTypeByName = new Map(
+        (svcConfig.customFields || []).map((f) => [f.name.trim().toLowerCase(), f.type])
+      );
+      const isDateFieldValue = (fieldName: string, val: string) => {
+        const fType = fieldTypeByName.get(fieldName.trim().toLowerCase());
+        if (fType) return fType === "date";
+        return val === "" || /^\d{4}-\d{2}-\d{2}/.test(val);
+      };
+
       // Automatically map custom fields to core fields:
       for (const [key, rawVal] of Object.entries(customFieldValues)) {
         const val = String(rawVal).trim();
         const low = key.toLowerCase();
-        if (low.includes("passport number") || low.includes("passport no")) {
+        const fType = fieldTypeByName.get(low);
+
+        if (low.includes("portal") || low.includes("supplier") || low.includes("partner") || low.includes("company") || low.includes("booked from") || low.includes("issue portal") || low.includes("issued from") || low.includes("desk")) {
+          resolvedPortal = val;
+        } else if (low.includes("passport number") || low.includes("passport no")) {
           resolvedPassportNo = val;
-        } else if (low.includes("submission date") || low.includes("applied date")) {
+        } else if ((low.includes("submission date") || low.includes("applied date")) && isDateFieldValue(key, val)) {
           resolvedSubmissionDate = val;
-        } else if (low.includes("expiry date") || low.includes("validity date") || low.includes("expiry")) {
+        } else if ((low.includes("expiry date") || low.includes("validity date") || low.includes("expiry")) && isDateFieldValue(key, val)) {
           resolvedExpiryDate = val;
-        } else if (low.includes("return") || low.includes("check-out") || low.includes("end date")) {
+        } else if ((low.includes("return") || low.includes("check-out") || low.includes("end date")) && isDateFieldValue(key, val)) {
           resolvedReturnDate = val;
-        } else if (low.includes("issue") && !low.includes("dispatch") && !low.includes("booking / dispatch")) {
+        } else if ((low.includes("issue date") || low.includes("issued date") || (low.includes("issue") && low.includes("date"))) && !low.includes("dispatch") && !low.includes("booking / dispatch") && isDateFieldValue(key, val)) {
           resolvedIssueDate = val;
-        } else if (low.includes("dep") && (low.includes("time") || low.includes("flight") || low.includes("departure"))) {
-          depTime = val ? formatFlightTrainTime(val) : "";
+        } else if (fType === "time" || (low.includes("dep") && (low.includes("time") || low.includes("flight") || low.includes("departure")))) {
+          if ((low.includes("arr") || low.includes("arriv"))) {
+            arrTime = val ? formatFlightTrainTime(val) : "";
+          } else if (low.includes("dep") || low.includes("departure")) {
+            depTime = val ? formatFlightTrainTime(val) : "";
+          } else {
+            genericTime = val ? formatFlightTrainTime(val) : "";
+          }
         } else if ((low.includes("arr") || low.includes("arriv")) && (low.includes("time") || low.includes("flight") || low.includes("arrival") || low.includes("arrivel"))) {
           arrTime = val ? formatFlightTrainTime(val) : "";
         } else if (low.includes("time") || low.includes("reporting")) {
           genericTime = val ? formatFlightTrainTime(val) : "";
-        } else if (low.includes("date") && !low.includes("expiry") && !low.includes("submission") && !low.includes("return") && !low.includes("due") && !low.includes("birth")) {
+        } else if (isDateFieldValue(key, val) && low.includes("date") && !low.includes("expiry") && !low.includes("submission") && !low.includes("return") && !low.includes("due") && !low.includes("birth")) {
           resolvedTravelDate = val;
         } else if (low.includes("pnr") || low.includes("tracking") || low.includes("consignment") || low.includes("awb") || low.includes("waybill") || low.includes("arn") || low.includes("reference") || low.includes("file number") || low.includes("confirmation")) {
           resolvedPnr = val ? val.toUpperCase() : "";
@@ -355,8 +375,6 @@ export default function BookingModal({
           resolvedFlightNo = val;
         } else if (low.includes("sector") || low.includes("route") || low.includes("destination") || low.includes("delivery") || low.includes("city") || low.includes("hotel") || low.includes("package") || low.includes("country")) {
           resolvedSector = val;
-        } else if (low.includes("portal") || low.includes("supplier") || low.includes("partner") || low.includes("company") || low.includes("booked from") || low.includes("issue portal") || low.includes("desk")) {
-          resolvedPortal = val;
         }
       }
 

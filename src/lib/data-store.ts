@@ -647,6 +647,12 @@ export async function getBookings(): Promise<Booking[]> {
   }));
 }
 
+function parseSafeDate(val: unknown): Date | null {
+  if (!val) return null;
+  const d = val instanceof Date ? val : new Date(String(val));
+  return isNaN(d.getTime()) ? null : d;
+}
+
 export async function createBooking(data: Partial<Booking>): Promise<Booking> {
   const totalAmount = Number(data.totalAmount) || 0;
   const paidAmount = Number(data.paidAmount) || 0;
@@ -662,9 +668,9 @@ export async function createBooking(data: Partial<Booking>): Promise<Booking> {
           bookingNo,
           customerId: data.customerId!,
           serviceTypeId: data.serviceTypeId!,
-          issueDate: data.issueDate ? new Date(data.issueDate) : null,
-          travelDate: data.travelDate ? new Date(data.travelDate) : null,
-          returnDate: data.returnDate ? new Date(data.returnDate) : null,
+          issueDate: parseSafeDate(data.issueDate),
+          travelDate: parseSafeDate(data.travelDate),
+          returnDate: parseSafeDate(data.returnDate),
           sector: data.sector?.trim() || null,
           flightNo: data.flightNo?.trim() || null,
           pnr: data.pnr ? data.pnr.toUpperCase().trim() : null,
@@ -673,14 +679,14 @@ export async function createBooking(data: Partial<Booking>): Promise<Booking> {
           passengerCount: Number(data.passengerCount) || 1,
           passengerNames: data.passengerNames?.trim() || null,
           passportNo: data.passportNo?.trim() || null,
-          submissionDate: data.submissionDate ? new Date(data.submissionDate) : null,
-          expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
+          submissionDate: parseSafeDate(data.submissionDate),
+          expiryDate: parseSafeDate(data.expiryDate),
           status: data.status || "Confirmed",
           alertNotes: data.alertNotes?.trim() || null,
           totalAmount,
           paidAmount,
           balanceAmount,
-          dueDate: data.dueDate ? new Date(data.dueDate) : null,
+          dueDate: parseSafeDate(data.dueDate),
           paymentStatus,
           notes: data.notes?.trim() || null,
         },
@@ -700,9 +706,9 @@ export async function createBooking(data: Partial<Booking>): Promise<Booking> {
               bookingNo,
               customerId: data.customerId!,
               serviceTypeId: data.serviceTypeId!,
-              issueDate: data.issueDate ? new Date(data.issueDate) : null,
-              travelDate: data.travelDate ? new Date(data.travelDate) : null,
-              returnDate: data.returnDate ? new Date(data.returnDate) : null,
+              issueDate: parseSafeDate(data.issueDate),
+              travelDate: parseSafeDate(data.travelDate),
+              returnDate: parseSafeDate(data.returnDate),
               sector: data.sector?.trim() || null,
               flightNo: data.flightNo?.trim() || null,
               pnr: data.pnr ? data.pnr.toUpperCase().trim() : null,
@@ -711,14 +717,14 @@ export async function createBooking(data: Partial<Booking>): Promise<Booking> {
               passengerCount: Number(data.passengerCount) || 1,
               passengerNames: data.passengerNames?.trim() || null,
               passportNo: data.passportNo?.trim() || null,
-              submissionDate: data.submissionDate ? new Date(data.submissionDate) : null,
-              expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
+              submissionDate: parseSafeDate(data.submissionDate),
+              expiryDate: parseSafeDate(data.expiryDate),
               status: data.status || "Confirmed",
               alertNotes: data.alertNotes?.trim() || null,
               totalAmount,
               paidAmount,
               balanceAmount,
-              dueDate: data.dueDate ? new Date(data.dueDate) : null,
+              dueDate: parseSafeDate(data.dueDate),
               paymentStatus,
               notes: data.notes?.trim() || null,
             },
@@ -803,12 +809,12 @@ export async function updateBooking(id: string, data: Partial<Booking>): Promise
           paidAmount,
           balanceAmount,
           paymentStatus,
-          issueDate: data.issueDate !== undefined ? (data.issueDate ? new Date(data.issueDate) : null) : undefined,
-          travelDate: data.travelDate !== undefined ? (data.travelDate ? new Date(data.travelDate) : null) : undefined,
-          returnDate: data.returnDate !== undefined ? (data.returnDate ? new Date(data.returnDate) : null) : undefined,
-          dueDate: data.dueDate !== undefined ? (data.dueDate ? new Date(data.dueDate) : null) : undefined,
-          submissionDate: data.submissionDate !== undefined ? (data.submissionDate ? new Date(data.submissionDate) : null) : undefined,
-          expiryDate: data.expiryDate !== undefined ? (data.expiryDate ? new Date(data.expiryDate) : null) : undefined,
+          issueDate: data.issueDate !== undefined ? parseSafeDate(data.issueDate) : undefined,
+          travelDate: data.travelDate !== undefined ? parseSafeDate(data.travelDate) : undefined,
+          returnDate: data.returnDate !== undefined ? parseSafeDate(data.returnDate) : undefined,
+          dueDate: data.dueDate !== undefined ? parseSafeDate(data.dueDate) : undefined,
+          submissionDate: data.submissionDate !== undefined ? parseSafeDate(data.submissionDate) : undefined,
+          expiryDate: data.expiryDate !== undefined ? parseSafeDate(data.expiryDate) : undefined,
           flightTime: data.flightTime !== undefined ? (data.flightTime && String(data.flightTime).trim() ? String(data.flightTime).trim() : null) : undefined,
         },
         include: {
