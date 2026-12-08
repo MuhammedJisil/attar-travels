@@ -426,6 +426,15 @@ export default function BookingModal({
         resolvedReturnDate = "";
         if (!hasDedicatedPrimaryDateField) {
           resolvedTravelDate = resolvedIssueDate;
+          // Clean up any orphaned/deleted custom date keys in notes when service has no dedicated custom date field
+          const configuredFieldNames = new Set(
+            (svcConfig.customFields || []).map((f) => f.name.trim().toLowerCase())
+          );
+          for (const k of Object.keys(customFieldValues)) {
+            if (/date/i.test(k) && !/expiry|birth/i.test(k) && !configuredFieldNames.has(k.trim().toLowerCase())) {
+              delete customFieldValues[k];
+            }
+          }
         }
       }
 
@@ -689,13 +698,20 @@ export default function BookingModal({
                           <input
                             type="date"
                             value={issueDate}
-                            onChange={(e) => setIssueDate(e.target.value)}
+                            onChange={(e) => {
+                              const next = e.target.value;
+                              setIssueDate(next);
+                              if (!next) setTravelDate((prev) => (isFlightService ? prev : ""));
+                            }}
                             className="p-1.5 bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white text-xs font-medium"
                           />
                           {issueDate && (
                             <button
                               type="button"
-                              onClick={() => setIssueDate("")}
+                              onClick={() => {
+                                setIssueDate("");
+                                if (!isFlightService) setTravelDate("");
+                              }}
                               className="px-2 py-1 text-[10px] font-semibold rounded-lg bg-slate-100 dark:bg-slate-700 hover:bg-rose-100 dark:hover:bg-rose-900/50 text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-300 transition"
                               title="Clear Booking / Issue Date"
                             >

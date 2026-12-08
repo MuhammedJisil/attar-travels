@@ -758,10 +758,21 @@ export function resolveBookingDates(b?: {
 
   // If NON-TRAVEL service (Courier, Coriur, Attestation, Passport, Visa, etc.):
   if (!isFlight) {
-    // 1. Check custom fields for any date (dispatch date, appointment date, booking date, etc.)
-    const customCourierDate = Object.entries(custom).find(([k]) =>
-      /date/i.test(k) && !/expiry|birth/i.test(k)
-    )?.[1];
+    const hasConfiguredFields = Boolean(svcConfig.customFields && svcConfig.customFields.length > 0);
+    // Only read custom date values for keys that still exist as configured date fields (or if no custom fields are configured)
+    const configuredDateKeys = new Set(
+      (svcConfig.customFields || [])
+        .filter((f) => f.type === "date" && !/expiry|birth|return|issue/i.test(f.name))
+        .map((f) => f.name.trim().toLowerCase())
+    );
+
+    const customCourierDate = (hasDedicatedPrimaryDateField || !hasConfiguredFields)
+      ? Object.entries(custom).find(([k]) => {
+          const lk = k.trim().toLowerCase();
+          if (hasDedicatedPrimaryDateField) return configuredDateKeys.has(lk);
+          return /date/i.test(k) && !/expiry|birth/i.test(k);
+        })?.[1]
+      : undefined;
 
     let effectiveDate: string | null = null;
     if (customCourierDate && customCourierDate.trim()) {
