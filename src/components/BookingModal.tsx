@@ -414,12 +414,19 @@ export default function BookingModal({
         delete customFieldValues["Agent / Staff Name"];
       }
 
-      // Never force today's date or issueDate onto cleared travel/appointment/dispatch dates across any service
+      // Never force today's date onto cleared travel/appointment/dispatch dates.
+      // Only sync travelDate with Booking/Issue Date if a non-travel service has NO dedicated custom date field.
       const currentService = serviceTypes.find((s) => s.id === selectedServiceId);
       const isCurrentFlight = isFlightOrTravelService(currentService);
+      const hasDedicatedPrimaryDateField = (svcConfig.customFields || []).some(
+        (f) => f.type === "date" && !/expiry|birth|return|issue/i.test(f.name)
+      );
 
       if (!isCurrentFlight) {
         resolvedReturnDate = "";
+        if (!hasDedicatedPrimaryDateField) {
+          resolvedTravelDate = resolvedIssueDate;
+        }
       }
 
       const payload = {

@@ -741,7 +741,7 @@ export function resolveBookingDates(b?: {
   submissionDate?: Date | string | null;
   expiryDate?: Date | string | null;
   notes?: string | null;
-  serviceType?: { name?: string | null; code?: string | null } | null;
+  serviceType?: { name?: string | null; code?: string | null; description?: string | null } | null;
 } | null): {
   travelDate: string | null;
   returnDate: string | null;
@@ -751,10 +751,14 @@ export function resolveBookingDates(b?: {
   const isFlight = isFlightOrTravelService(b.serviceType as any);
   const custom = extractCustomFieldValues(b.notes);
   const hasCustomNotes = Boolean(b.notes && b.notes.includes(CUSTOM_MARKER));
+  const svcConfig = getServiceFieldConfig(b.serviceType as any);
+  const hasDedicatedPrimaryDateField = (svcConfig.customFields || []).some(
+    (f) => f.type === "date" && !/expiry|birth|return|issue/i.test(f.name)
+  );
 
-  // If NON-TRAVEL service (Courier, Attestation, Certificate, Document, etc.):
+  // If NON-TRAVEL service (Courier, Coriur, Attestation, Passport, Visa, etc.):
   if (!isFlight) {
-    // 1. Check custom fields for any date (dispatch date, issue date, booking date, etc.)
+    // 1. Check custom fields for any date (dispatch date, appointment date, booking date, etc.)
     const customCourierDate = Object.entries(custom).find(([k]) =>
       /date/i.test(k) && !/expiry|birth/i.test(k)
     )?.[1];
@@ -766,6 +770,9 @@ export function resolveBookingDates(b?: {
       effectiveDate = typeof b.travelDate === "string" ? b.travelDate : (b.travelDate instanceof Date ? b.travelDate.toISOString() : String(b.travelDate));
     } else if (b.submissionDate) {
       effectiveDate = typeof b.submissionDate === "string" ? b.submissionDate : (b.submissionDate instanceof Date ? b.submissionDate.toISOString() : String(b.submissionDate));
+    } else if (!hasDedicatedPrimaryDateField && b.issueDate) {
+      // Services configured without a dedicated date field (using only Booking / Issue Date) track timeline via issueDate
+      effectiveDate = typeof b.issueDate === "string" ? b.issueDate : (b.issueDate instanceof Date ? b.issueDate.toISOString() : String(b.issueDate));
     }
 
     return {
