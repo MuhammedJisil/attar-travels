@@ -1,5 +1,5 @@
 import { ServiceType } from "./types";
-import { formatBookingNo, calculateReportingTime, formatFlightTimeDisplay, formatDate } from "./date-utils";
+import { formatBookingNo, calculateReportingTime, formatFlightTimeDisplay, formatDate, getDaysDifference } from "./date-utils";
 
 export type ServiceTemplateType =
   | "flight"
@@ -830,6 +830,67 @@ export function resolveBookingDates(b?: {
   }
 
   return { travelDate, returnDate };
+}
+
+type AlertCheckBooking = {
+  status?: string | null;
+  travelDate?: Date | string | null;
+  returnDate?: Date | string | null;
+  issueDate?: Date | string | null;
+  submissionDate?: Date | string | null;
+  expiryDate?: Date | string | null;
+  notes?: string | null;
+  serviceType?: { name?: string | null; code?: string | null; description?: string | null } | null;
+};
+
+/**
+ * Shared Passport Alert filter:
+ * - Strictly excludes Completed, Cancelled, and Cancelled & Refund records
+ * - Strictly requires at least one alert date TODAY or AFTER TODAY (>= 0 days):
+ *   upcoming/today Appointment Date, Submission Date, or Expiry Date within next 180 days.
+ */
+export function isPassportAlertBooking(b: AlertCheckBooking): boolean {
+  if (!b.status || /completed|cancel|refund/i.test(b.status)) return false;
+  const isPassport =
+    b.serviceType?.code === "PASSPORT" ||
+    (b.serviceType?.name || "").toLowerCase().includes("passport");
+  if (!isPassport) return false;
+
+  const { travelDate: effTravel } = resolveBookingDates(b);
+  const apptDiff = effTravel ? getDaysDifference(effTravel) : null;
+  const subDiff = b.submissionDate ? getDaysDifference(b.submissionDate) : null;
+  const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
+
+  const hasUpcomingAppt = Boolean(apptDiff && apptDiff.days !== 999 && apptDiff.days >= 0);
+  const hasUpcomingSub = Boolean(subDiff && subDiff.days !== 999 && subDiff.days >= 0);
+  const hasUpcomingExpiry = Boolean(expDiff && expDiff.days !== 999 && expDiff.days >= 0 && expDiff.days <= 180);
+
+  return hasUpcomingAppt || hasUpcomingSub || hasUpcomingExpiry;
+}
+
+/**
+ * Shared Visa Alert filter:
+ * - Strictly excludes Completed, Cancelled, and Cancelled & Refund records
+ * - Strictly requires at least one alert date TODAY or AFTER TODAY (>= 0 days):
+ *   upcoming/today Travel/Appointment Date, Submission Date, or Expiry Date within next 60 days.
+ */
+export function isVisaAlertBooking(b: AlertCheckBooking): boolean {
+  if (!b.status || /completed|cancel|refund/i.test(b.status)) return false;
+  const isVisa =
+    b.serviceType?.code === "VISA" ||
+    (b.serviceType?.name || "").toLowerCase().includes("visa");
+  if (!isVisa) return false;
+
+  const { travelDate: effTravel } = resolveBookingDates(b);
+  const apptDiff = effTravel ? getDaysDifference(effTravel) : null;
+  const subDiff = b.submissionDate ? getDaysDifference(b.submissionDate) : null;
+  const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
+
+  const hasUpcomingAppt = Boolean(apptDiff && apptDiff.days !== 999 && apptDiff.days >= 0);
+  const hasUpcomingSub = Boolean(subDiff && subDiff.days !== 999 && subDiff.days >= 0);
+  const hasUpcomingExpiry = Boolean(expDiff && expDiff.days !== 999 && expDiff.days >= 0 && expDiff.days <= 60);
+
+  return hasUpcomingAppt || hasUpcomingSub || hasUpcomingExpiry;
 }
 
 /**

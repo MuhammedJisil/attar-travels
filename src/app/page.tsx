@@ -17,7 +17,7 @@ import LoginScreen from "@/components/LoginScreen";
 import DashboardSkeleton from "@/components/DashboardSkeleton";
 import { Booking, Customer, ServiceType, AgencySettings, initialAgencySettings } from "@/lib/types";
 import { getDaysDifference } from "@/lib/date-utils";
-import { getServiceDisplayDescription, isFlightOrTravelService, resolveBookingDates } from "@/lib/service-config";
+import { getServiceDisplayDescription, isFlightOrTravelService, resolveBookingDates, isPassportAlertBooking, isVisaAlertBooking } from "@/lib/service-config";
 import {
   CalendarDays,
   PlaneTakeoff,
@@ -262,28 +262,10 @@ export default function HomePage() {
       return b.balanceAmount > 0;
     }
     if (activeFilter === "passports") {
-      if (!isPassport) return false;
-      if (b.status === "Completed") return false;
-
-      const apptDiff = effTravel ? getDaysDifference(effTravel) : null;
-      const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
-      const isExpiringSoon = expDiff ? expDiff.days <= 180 : false;
-      const isUpcomingAppt = apptDiff ? (apptDiff.days >= 0 || apptDiff.isToday) : false;
-      const isSubmissionPending = Boolean(b.submissionDate);
-      const isActive = b.status !== "Completed";
-
-      return isUpcomingAppt || isExpiringSoon || isSubmissionPending || isActive;
+      return isPassportAlertBooking(b);
     }
     if (activeFilter === "visas") {
-      const isVisa =
-        b.serviceType?.code === "VISA" ||
-        (b.serviceType?.name || "").toLowerCase().includes("visa");
-
-      if (!isVisa) return false;
-      const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
-      const isExpiringSoon = expDiff ? expDiff.days <= 60 : false;
-      const isProcessing = b.status !== "Completed" && b.status !== "Cancelled";
-      return isProcessing || isExpiringSoon || Boolean(b.submissionDate);
+      return isVisaAlertBooking(b);
     }
     return true;
   });
@@ -479,9 +461,9 @@ export default function HomePage() {
                     : activeFilter === "pending_balance"
                     ? "💳 Bookings with Pending Dues"
                     : activeFilter === "passports"
-                    ? "🛂 Passport Alerts (Appointments & Expiry)"
+                    ? "🛂 Passport Alerts (Today & Upcoming Appointments / Expiry)"
                     : activeFilter === "visas"
-                    ? "🌐 Visa Processing & Expiry Alerts"
+                    ? "🌐 Visa Alerts (Today & Upcoming Processing / Expiry)"
                     : "All Travel Tickets & Bookings"}
                 </h3>
                 <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">

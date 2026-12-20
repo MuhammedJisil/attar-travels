@@ -1,4 +1,4 @@
-export function getDaysDifference(dateString?: string | null): {
+export function getDaysDifference(dateString?: string | Date | null): {
   days: number;
   isPast: boolean;
   isToday: boolean;
@@ -18,7 +18,9 @@ export function getDaysDifference(dateString?: string | null): {
   }
 
   let target: Date;
-  if (typeof dateString === "string" && /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/.test(dateString.trim())) {
+  if (dateString instanceof Date) {
+    target = dateString;
+  } else if (typeof dateString === "string" && /^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/.test(dateString.trim())) {
     const parts = dateString.trim().split(/[\/\-]/);
     target = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
   } else {
@@ -351,5 +353,80 @@ export function formatFlightTimeDisplay(timeStr?: string | null): string {
     }
   }
   return `🕒 ${cleanTimePart(cleaned)} hrs`;
+}
+
+const MONTHS_FULL = [
+  "january", "february", "march", "april", "may", "june",
+  "july", "august", "september", "october", "november", "december",
+];
+const MONTHS_SHORT = [
+  "jan", "feb", "mar", "apr", "may", "jun",
+  "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+export function normalizeDateSearchQuery(query: string): string {
+  return query
+    .trim()
+    .toLowerCase()
+    .replace(/\b(\d{1,2})(st|nd|rd|th)\b/gi, "$1")
+    .replace(/[\s,]+/g, " ")
+    .trim();
+}
+
+export function isDateSearchQuery(normalizedQuery: string): boolean {
+  if (!normalizedQuery) return false;
+  // Matches month names/abbreviations (3+ chars like "jan", "dec", "december") or numeric date patterns ("22/12", "2026-12-22")
+  const hasMonth = /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\b/i.test(normalizedQuery);
+  const hasNumericDate = /\d{1,2}[\/\-]\d{1,2}/.test(normalizedQuery) || /\d{4}[\/\-]\d{1,2}/.test(normalizedQuery);
+  return hasMonth || hasNumericDate;
+}
+
+export function doesDateMatchSearch(dateString: string | Date | null | undefined, normalizedQuery: string): boolean {
+  if (!dateString || !normalizedQuery) return false;
+  let d: Date;
+  if (dateString instanceof Date) {
+    d = dateString;
+  } else {
+    const raw = String(dateString).trim();
+    if (/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/.test(raw)) {
+      const parts = raw.split(/[\/\-]/);
+      d = new Date(Number(parts[2]), Number(parts[1]) - 1, Number(parts[0]));
+    } else {
+      d = new Date(raw);
+    }
+  }
+  if (isNaN(d.getTime())) return false;
+
+  const year = d.getFullYear();
+  const mIdx = d.getMonth();
+  const day = d.getDate();
+  const d2 = String(day).padStart(2, "0");
+  const mNum = mIdx + 1;
+  const m2 = String(mNum).padStart(2, "0");
+  const mFull = MONTHS_FULL[mIdx];
+  const mShort = MONTHS_SHORT[mIdx];
+
+  const variants = [
+    `${day} ${mFull} ${year}`,
+    `${d2} ${mFull} ${year}`,
+    `${day} ${mShort} ${year}`,
+    `${d2} ${mShort} ${year}`,
+    `${mFull} ${day} ${year}`,
+    `${mFull} ${d2} ${year}`,
+    `${mShort} ${day} ${year}`,
+    `${mShort} ${d2} ${year}`,
+    `${day}/${mNum}/${year}`,
+    `${d2}/${m2}/${year}`,
+    `${day}-${mNum}-${year}`,
+    `${d2}-${m2}-${year}`,
+    `${year}-${m2}-${d2}`,
+    `${year}/${m2}/${d2}`,
+    ...(mIdx === 8 ? [`${day} sept ${year}`, `${d2} sept ${year}`, `sept ${day} ${year}`, `sept ${d2} ${year}`] : []),
+  ];
+
+  // Digit-boundary safe check so "2 december" matches Dec 2 without falsely matching Dec 12 or Dec 22
+  const escaped = normalizedQuery.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const regex = new RegExp(`(?<!\\d)${escaped}(?!\\d)`, "i");
+  return variants.some((v) => regex.test(v));
 }
 

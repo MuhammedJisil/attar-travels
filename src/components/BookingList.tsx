@@ -2,7 +2,16 @@
 
 import React, { useState, useMemo } from "react";
 import { Booking, ServiceType, AgencySettings, initialAgencySettings } from "@/lib/types";
-import { getDaysDifference, getServiceTimeline, formatDate, formatBookingNo, formatFlightTimeDisplay } from "@/lib/date-utils";
+import {
+  getDaysDifference,
+  getServiceTimeline,
+  formatDate,
+  formatBookingNo,
+  formatFlightTimeDisplay,
+  normalizeDateSearchQuery,
+  isDateSearchQuery,
+  doesDateMatchSearch,
+} from "@/lib/date-utils";
 import { exportBookingsToCSV } from "@/lib/export-csv";
 import { extractCustomFieldValues, getServiceFieldConfig, isFlightOrTravelService, resolveBookingDates } from "@/lib/service-config";
 import TicketQuickViewModal from "./TicketQuickViewModal";
@@ -250,9 +259,9 @@ export default function BookingList({
         if (!matchesIssuedDate) return false;
       }
 
-      // Text search without date matching interference
+      // Text search + smart Travel / Appointment / Expiry / Return date matching
       if (searchTerm.trim()) {
-        const q = searchTerm.toLowerCase();
+        const q = searchTerm.trim().toLowerCase();
         const party = b.customer?.name?.toLowerCase() || "";
         const phone = b.customer?.phone?.toLowerCase() || "";
         const pnr = b.pnr?.toLowerCase() || "";
@@ -266,7 +275,26 @@ export default function BookingList({
         const passportNo = b.passportNo?.toLowerCase() || "";
         const notes = b.notes?.toLowerCase() || "";
 
+        const normDateQuery = normalizeDateSearchQuery(searchTerm);
+        let matchesDate = false;
+        if (isDateSearchQuery(normDateQuery)) {
+          const { travelDate: effTravel, returnDate: effReturn } = resolveBookingDates(b);
+          const customVals = extractCustomFieldValues(b.notes);
+          const customDates = Object.entries(customVals)
+            .filter(
+              ([k, v]) =>
+                v &&
+                !/issue\s*date|issued\s*date/i.test(k) &&
+                (/^\d{4}-\d{2}-\d{2}/.test(String(v).trim()) || /^\d{1,2}[\/\-]\d{1,2}[\/\-]\d{4}/.test(String(v).trim()))
+            )
+            .map(([, v]) => String(v).trim());
+
+          const datesToCheck = [effTravel, effReturn, b.submissionDate, b.expiryDate, ...customDates];
+          matchesDate = datesToCheck.some((dt) => doesDateMatchSearch(dt, normDateQuery));
+        }
+
         return (
+          matchesDate ||
           party.includes(q) ||
           phone.includes(q) ||
           pnr.includes(q) ||
@@ -310,7 +338,7 @@ export default function BookingList({
           <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" />
           <input
             type="text"
-            placeholder="Search party name, mobile, PNR, flight, sector, portal, agent..."
+            placeholder="Search party name, mobile, PNR, flight, sector, date (e.g. 22 Dec)..."
             value={searchTerm}
             onChange={(e) => {
               setSearchTerm(e.target.value);
@@ -413,12 +441,12 @@ export default function BookingList({
                 selectedService !== "all"
                   ? `Service: ${serviceTypes.find((s) => s.id === selectedService)?.name || selectedService}`
                   : selectedAgent !== "all"
-                  ? `Agent: ${selectedAgent}`
-                  : selectedDate
-                  ? `Date: ${selectedDate}`
-                  : selectedStatus !== "all"
-                  ? `Status: ${selectedStatus}`
-                  : "All Active Tickets";
+                    ? `Agent: ${selectedAgent}`
+                    : selectedDate
+                      ? `Date: ${selectedDate}`
+                      : selectedStatus !== "all"
+                        ? `Status: ${selectedStatus}`
+                        : "All Active Tickets";
               if (onOpenReportPdf) {
                 onOpenReportPdf(filteredBookings, label);
               } else {
@@ -499,11 +527,10 @@ export default function BookingList({
 
                   <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     {diff.isCancelled ? (
-                      <span className={`font-semibold ${
-                        /refund/i.test(b.status)
-                          ? "text-purple-600 dark:text-purple-400"
-                          : "text-rose-600 dark:text-rose-400"
-                      }`}>
+                      <span className={`font-semibold ${/refund/i.test(b.status)
+                        ? "text-purple-600 dark:text-purple-400"
+                        : "text-rose-600 dark:text-rose-400"
+                        }`}>
                         {b.status}
                       </span>
                     ) : (
@@ -705,9 +732,8 @@ export default function BookingList({
                       return (
                         <tr
                           key={b.id}
-                          className={`hover:bg-sky-50/40 dark:hover:bg-slate-800/50 transition group ${
-                            isDelay ? "bg-amber-50/20 dark:bg-amber-950/20" : ""
-                          }`}
+                          className={`hover:bg-sky-50/40 dark:hover:bg-slate-800/50 transition group ${isDelay ? "bg-amber-50/20 dark:bg-amber-950/20" : ""
+                            }`}
                         >
                           {/* 1. Days Left / Timeline Alert Badge */}
                           <td className="py-3 px-4 whitespace-nowrap">
@@ -941,106 +967,105 @@ export default function BookingList({
                                 <AlertTriangle size={12} />
                                 {b.status}
                               </span>
-                        ) : (
-                          <span
-                            className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${
-                              b.status === "Confirmed"
-                                ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
-                                : b.status === "Cancelled"
-                                ? "bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
-                                : /refund/i.test(b.status)
-                                ? "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
-                                : b.status === "Completed"
-                                ? "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
-                                : "bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800"
-                            }`}
-                          >
-                            {b.status}
-                          </span>
-                        )}
-                      </td>
-
-                      {/* 9. Financials / Balance */}
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="font-bold text-slate-900 dark:text-white">
-                          ₹{b.totalAmount.toLocaleString()}
-                        </div>
-                        {b.balanceAmount > 0 ? (
-                          <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
-                            Due: ₹{b.balanceAmount.toLocaleString()}
-                          </div>
-                        ) : (
-                          <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                            ✓ Paid Full
-                          </div>
-                        )}
-                      </td>
-
-                      {/* 10. Actions & Alerts */}
-                      <td className="py-3 px-4 whitespace-nowrap text-center">
-                        <div className="flex items-center justify-center gap-1">
-                          {/* Quick View Button */}
-                          <button
-                            onClick={() => setQuickViewBooking(b)}
-                            className="p-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition"
-                            title="Quick View Details"
-                          >
-                            <Eye size={15} />
-                          </button>
-
-                          {/* WhatsApp Alert Button */}
-                          <button
-                            onClick={() => onOpenWhatsApp(b)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs shadow-sm transition active:scale-95"
-                            title="Send WhatsApp Reminder / Alert"
-                          >
-                            <MessageCircle size={14} />
-                            <span>WhatsApp</span>
-                          </button>
-
-                          {/* Invoice Button */}
-                          <button
-                            onClick={() => onOpenInvoice(b)}
-                            className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
-                            title="Print / View Invoice"
-                          >
-                            <Printer size={15} />
-                          </button>
-
-                          {/* Edit Button */}
-                          <button
-                            onClick={() => onEditBooking(b)}
-                            className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
-                            title="Edit Ticket Details"
-                          >
-                            <Edit2 size={15} />
-                          </button>
-
-                          {/* Delete Button */}
-                          <button
-                            onClick={() => handleDelete(b.id)}
-                            disabled={deletingId === b.id}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition disabled:opacity-50 disabled:cursor-not-allowed"
-                            title="Delete Ticket"
-                          >
-                            {deletingId === b.id ? (
-                              <Loader2 size={15} className="animate-spin text-rose-500" />
                             ) : (
-                              <Trash2 size={15} />
+                              <span
+                                className={`inline-block px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${b.status === "Confirmed"
+                                  ? "bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800"
+                                  : b.status === "Cancelled"
+                                    ? "bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-300 dark:border-rose-800"
+                                    : /refund/i.test(b.status)
+                                      ? "bg-purple-100 dark:bg-purple-950/60 text-purple-800 dark:text-purple-300 border border-purple-300 dark:border-purple-800"
+                                      : b.status === "Completed"
+                                        ? "bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300"
+                                        : "bg-sky-100 dark:bg-sky-950/60 text-sky-800 dark:text-sky-300 border border-sky-200 dark:border-sky-800"
+                                  }`}
+                              >
+                                {b.status}
+                              </span>
                             )}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
-    );
-  })()}
+                          </td>
+
+                          {/* 9. Financials / Balance */}
+                          <td className="py-3 px-4 text-right whitespace-nowrap">
+                            <div className="font-bold text-slate-900 dark:text-white">
+                              ₹{b.totalAmount.toLocaleString()}
+                            </div>
+                            {b.balanceAmount > 0 ? (
+                              <div className="text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                                Due: ₹{b.balanceAmount.toLocaleString()}
+                              </div>
+                            ) : (
+                              <div className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
+                                ✓ Paid Full
+                              </div>
+                            )}
+                          </td>
+
+                          {/* 10. Actions & Alerts */}
+                          <td className="py-3 px-4 whitespace-nowrap text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              {/* Quick View Button */}
+                              <button
+                                onClick={() => setQuickViewBooking(b)}
+                                className="p-1.5 rounded-lg bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 hover:bg-sky-100 dark:hover:bg-sky-900/60 transition"
+                                title="Quick View Details"
+                              >
+                                <Eye size={15} />
+                              </button>
+
+                              {/* WhatsApp Alert Button */}
+                              <button
+                                onClick={() => onOpenWhatsApp(b)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-white font-semibold text-xs shadow-sm transition active:scale-95"
+                                title="Send WhatsApp Reminder / Alert"
+                              >
+                                <MessageCircle size={14} />
+                                <span>WhatsApp</span>
+                              </button>
+
+                              {/* Invoice Button */}
+                              <button
+                                onClick={() => onOpenInvoice(b)}
+                                className="p-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 transition"
+                                title="Print / View Invoice"
+                              >
+                                <Printer size={15} />
+                              </button>
+
+                              {/* Edit Button */}
+                              <button
+                                onClick={() => onEditBooking(b)}
+                                className="p-1.5 rounded-lg text-slate-500 hover:text-sky-600 dark:hover:text-sky-400 hover:bg-sky-50 dark:hover:bg-slate-800 transition"
+                                title="Edit Ticket Details"
+                              >
+                                <Edit2 size={15} />
+                              </button>
+
+                              {/* Delete Button */}
+                              <button
+                                onClick={() => handleDelete(b.id)}
+                                disabled={deletingId === b.id}
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Delete Ticket"
+                              >
+                                {deletingId === b.id ? (
+                                  <Loader2 size={15} className="animate-spin text-rose-500" />
+                                ) : (
+                                  <Trash2 size={15} />
+                                )}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* 3. PAGINATION CONTROLS & SUMMARY (Responsive)                             */}
@@ -1138,8 +1163,8 @@ export default function BookingList({
           selectedService !== "all"
             ? `Service: ${serviceTypes.find((s) => s.id === selectedService)?.name || selectedService}`
             : selectedStatus !== "all"
-            ? `Status: ${selectedStatus}`
-            : "All Active Tickets"
+              ? `Status: ${selectedStatus}`
+              : "All Active Tickets"
         }
       />
     </div>

@@ -3,7 +3,7 @@
 import React from "react";
 import { Booking } from "@/lib/types";
 import { getDaysDifference } from "@/lib/date-utils";
-import { isFlightOrTravelService, resolveBookingDates } from "@/lib/service-config";
+import { isFlightOrTravelService, resolveBookingDates, isPassportAlertBooking, isVisaAlertBooking } from "@/lib/service-config";
 import {
   AlertTriangle,
   Clock,
@@ -71,34 +71,14 @@ export default function DueAlertsWidget({
       paymentPendingCount++;
     }
 
-    // Passport Alerts calculation (Appointments, Submissions, Expiry, or Active processing):
-    if (isPassport) {
-      if (b.status === "Completed") return;
-
-      const apptDiff = effectiveTravelDate ? getDaysDifference(effectiveTravelDate) : null;
-      const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
-      const isExpiringSoon = expDiff ? expDiff.days <= 180 : false;
-      const isUpcomingAppt = apptDiff ? (apptDiff.days >= 0 || apptDiff.isToday) : false;
-      const isSubmissionPending = Boolean(b.submissionDate);
-      const isActive = b.status !== "Completed";
-
-      if (isUpcomingAppt || isExpiringSoon || isSubmissionPending || isActive) {
-        passportAlertCount++;
-      }
+    // Passport Alerts calculation (only active today & upcoming appointments/submissions/expiry):
+    if (isPassportAlertBooking(b)) {
+      passportAlertCount++;
     }
 
-    // Visa Alerts calculation (ONLY for Visa processing service):
-    const isVisa =
-      b.serviceType?.code === "VISA" ||
-      (b.serviceType?.name || "").toLowerCase().includes("visa");
-
-    if (isVisa) {
-      const expDiff = b.expiryDate ? getDaysDifference(b.expiryDate) : null;
-      const isExpiringSoon = expDiff ? expDiff.days <= 60 : false;
-      const isProcessing = b.status !== "Completed" && b.status !== "Cancelled";
-      if (isProcessing || isExpiringSoon || Boolean(b.submissionDate)) {
-        visaAlertCount++;
-      }
+    // Visa Alerts calculation (only active today & upcoming travel/submissions/expiry):
+    if (isVisaAlertBooking(b)) {
+      visaAlertCount++;
     }
   });
 
