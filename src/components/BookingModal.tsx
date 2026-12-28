@@ -35,6 +35,8 @@ import {
 } from "@/lib/service-config";
 import { formatBookingNo } from "@/lib/date-utils";
 import PhoneInput from "./PhoneInput";
+import TicketScanner from "./TicketScanner";
+import { mapParsedTicketToCustomFields, ParsedTicketResult } from "@/lib/ticket-parser";
 
 interface BookingModalProps {
   isOpen: boolean;
@@ -272,6 +274,53 @@ export default function BookingModal({
   const numTotal = Number(totalAmount) || 0;
   const numPaid = Number(paidAmount) || 0;
   const calculatedBalance = Math.max(0, numTotal - numPaid);
+
+  const handleTicketExtracted = (parsed: ParsedTicketResult) => {
+    const config = getServiceFieldConfig(activeService);
+    const mappedCustom = mapParsedTicketToCustomFields(parsed, config);
+
+    setCustomFieldValues((prev) => ({
+      ...prev,
+      ...mappedCustom,
+    }));
+
+    if (parsed.travelDate) setTravelDate(parsed.travelDate);
+    if (parsed.returnDate) setReturnDate(parsed.returnDate);
+    if (parsed.issueDate) setIssueDate(parsed.issueDate);
+    if (parsed.sector) setSector(parsed.sector);
+    if (parsed.flightNo) setFlightNo(parsed.flightNo);
+    if (parsed.pnr) setPnr(parsed.pnr.toUpperCase());
+    if (parsed.passportNo) setPassportNo(parsed.passportNo);
+
+    if (parsed.portal) {
+      const portalCustomKey = Object.keys(mappedCustom).find((k) =>
+        /portal|supplier|issued from|booked/i.test(k)
+      );
+      setPortal(portalCustomKey ? mappedCustom[portalCustomKey] : parsed.portal);
+    }
+
+    if (parsed.departureTime && parsed.arrivalTime) {
+      setFlightTime(`${parsed.departureTime} - ${parsed.arrivalTime}`);
+    } else if (parsed.departureTime) {
+      setFlightTime(parsed.departureTime);
+    }
+
+    if (parsed.passengerCount) setPassengerCount(parsed.passengerCount);
+    if (parsed.passengerNames) setPassengerNames(parsed.passengerNames);
+    if (parsed.totalAmount && !Number(totalAmount)) setTotalAmount(parsed.totalAmount);
+
+    if (!booking) {
+      if (parsed.matchedCustomerId) {
+        setCustomerMode("existing");
+        setSelectedCustomerId(parsed.matchedCustomerId);
+      } else if (parsed.primaryLeadName) {
+        setCustomerMode("new");
+        setNewCustomerName(parsed.primaryLeadName);
+        if (parsed.phone) setNewCustomerPhone(parsed.phone);
+        if (parsed.email) setNewCustomerEmail(parsed.email);
+      }
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -553,6 +602,9 @@ export default function BookingModal({
               })}
             </select>
           </div>
+
+          {/* Smart Offline Ticket Auto-Fill (PDF / Image OCR / Paste) */}
+          <TicketScanner customers={customers} onExtracted={handleTicketExtracted} />
 
           {/* SECTION 2: Customer / Party Info */}
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700">
