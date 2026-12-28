@@ -948,8 +948,24 @@ export function resolveFlightTimes(
     displayTime = formatFlightTimeDisplay(rawFlightTime);
   }
 
-  const reporting = calculateReportingTime(cleanDep || rawFlightTime, 3);
-  const reportingStr = reporting ? `${reporting} hrs (Please arrive 3 hours prior to departure)` : "Please arrive 3 hours prior to departure";
+  const travelTypeVal =
+    Object.entries(custom).find(([k]) =>
+      /travel\s*type|flight\s*type|trip\s*type|journey\s*type|sector\s*type/i.test(k)
+    )?.[1] ||
+    Object.entries(custom).find(([k, v]) =>
+      /type|category/i.test(k) && /\b(domestic|international|intl)\b/i.test(String(v || ""))
+    )?.[1] ||
+    "";
+
+  const isDomestic = /\bdom(estic)?\b/i.test(travelTypeVal);
+  const isInternational = /\bintl\b|international/i.test(travelTypeVal);
+  const reportingHours = isDomestic ? 2 : 3;
+
+  const reporting = calculateReportingTime(cleanDep || rawFlightTime, reportingHours);
+  const typeTag = isDomestic ? " - Domestic" : isInternational ? " - International" : "";
+  const reportingStr = reporting
+    ? `${reporting} hrs (Please arrive ${reportingHours} hours prior to departure${typeTag})`
+    : `Please arrive ${reportingHours} hours prior to departure${typeTag}`;
 
   return {
     depTime: cleanDep,
@@ -1110,7 +1126,7 @@ export function formatCustomWhatsAppMessage(
     .replace(/{airport_reporting}/gi, flightTimes.reportingTime)
     .replace(/{reporting}/gi, flightTimes.reportingTime)
     .replace(
-      /Please arrive at the airport at least 3 hours prior to departure for international flights, and 2 hours for domestic flights\. Don't forget your original Passport\/ID and Visa\./gi,
+      /Please\s+arrive\s+at\s+the\s+airport\s+at\s+least\s+3\s+hours\s+prior\s+to\s+departure\s+for\s+international\s+flights,?\s+and\s+2\s+hours\s+for\s+domestic\s+flights\.?(?:\s*Don'?t\s+forget\s+your\s+original\s+Passport\/ID\s+and\s+Visa\.?)?/gi,
       flightTimes.reportingTime
     )
     .replace(/{portal}/gi, portalVal)
