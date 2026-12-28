@@ -108,7 +108,8 @@ const NON_PNR_WORDS = new Set([
   "SECTOR", "ROUTES", "PASSEN", "RECORD", "BOOKIN", "DETAIL", "ALHIND", "AKBARS",
   "INDIGO", "SAUDIA", "EMIRAT", "ARABIA", "EXPRES", "FLYNAS", "NOTICE", "CANCEL",
   "REFUND", "BEFORE", "PLEASE", "IMPORT", "VERIFY", "ORIGIN", "CHANGE", "CHARGS",
-  "WEIGHT", "PIECES", "ALLOWE", "TERMIN", "NONSTO", "DOMEST", "INTERN",
+  "WEIGHT", "PIECES", "ALLOWE", "TERMIN", "NONSTO", "DOMEST", "INTERN", "CALICU",
+  "JEDDAH", "RESERV", "REFERE", "ECONOM", "LOUNGE", "PRIORI", "ETICKT",
 ]);
 
 const AIRLINE_CODES =
@@ -212,13 +213,14 @@ export function matchDropdownOption(value: string | undefined, options?: string[
   if (contains) return contains;
 
   // Token/number overlap score (especially good for "30 kg", "2 piece", "Alhind", etc.)
-  const targetTokens = target.split(/[^a-z0-9]+/).filter(Boolean);
+  const normalizedTarget = target.replace(/(\d+)\s*[x*]\s*(\d+)\s*(kg|kgs|pc|pcs)/gi, "$1 $2 $3").replace(/(\d+)(kg|kgs|pc|pcs)\b/gi, "$1 $2");
+  const targetTokens = normalizedTarget.split(/[^a-z0-9]+/).filter(Boolean);
   let bestOpt = "";
   let bestScore = 0;
 
   for (const opt of options) {
     const lo = opt.trim().toLowerCase();
-    const optTokens = lo.split(/[^a-z0-9]+/).filter(Boolean);
+    const optTokens = lo.replace(/(\d+)(kg|kgs|pc|pcs)\b/gi, "$1 $2").split(/[^a-z0-9]+/).filter(Boolean);
     let score = 0;
     for (const t of targetTokens) {
       if (optTokens.includes(t)) {
@@ -263,10 +265,10 @@ export function parseTicketText(
     .map((l) => l.trim())
     .filter(Boolean);
 
-  // 1. PNR / Booking Reference
+  // 1. PNR / Booking Reference / Reservation Number
   const pnrLabelPatterns = [
-    /(?:Airline\s*PNR|GDS\s*PNR|Booking\s*(?:Ref(?:erence)?|ID|Code)|Confirmation\s*(?:No|Number|Code|#)|Record\s*Locator|PNR(?:\s*(?:No|Number|Code|Ref))?)\s*[:\-–#]?\s*([A-Z0-9]{5,10})\b/gi,
-    /(?:PNR|Booking\s*Ref)\s*[\n\r]+\s*([A-Z0-9]{5,10})\b/gi,
+    /(?:Airline\s*PNR|GDS\s*PNR|Booking\s*(?:Ref(?:erence)?(?:\s*(?:No|Number|Code|#))?|ID|Code)|Reservation\s*(?:No|Number|Code|Ref|#)|Confirmation\s*(?:No|Number|Code|#)|Record\s*Locator|PNR(?:\s*(?:No|Number|Code|Ref))?)\s*[:\-–#]?\s*([A-Z0-9]{5,10})\b/gi,
+    /(?:PNR|Booking\s*Ref(?:erence)?(?:\s*(?:No|Number))?|Reservation\s*(?:No|Number)|Confirmation\s*(?:No|Number))\s*[\n\r]+\s*([A-Z0-9]{5,10})\b/gi,
   ];
 
   for (const pat of pnrLabelPatterns) {
@@ -425,7 +427,7 @@ export function parseTicketText(
 
   // 5a. Priority: Duration-bridged flight time pattern e.g. "14:50  4h 40m  22:00" (even across slightly offset PDF lines)
   const durationTimeMatch = nonMetadataText.match(
-    /\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,120}?\b\d{1,2}\s*(?:h|hr|hrs)\s*(?:\d{1,2}\s*(?:m|min|mins))?\b[\s\S]{0,120}?\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b/i
+    /\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,200}?\b\d{1,2}\s*(?:h|hr|hrs)\s*(?:\d{1,2}\s*(?:m|min|mins))?\b[\s\S]{0,200}?\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b/i
   );
   if (durationTimeMatch) {
     result.departureTime = normalizeTime24(durationTimeMatch[1]) || undefined;
@@ -468,9 +470,9 @@ export function parseTicketText(
 
   // 6. Baggage Allowance (prefer Check-in baggage weight/pieces over cabin baggage)
   const bagPatterns = [
-    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|\d{2}\s*kg(?:\s*\([^)]+\))?)\s*(?:check[-\s]?in|checked)/i,
-    /(?:Check[-\s]?in\s*Baggage|Checked\s*Baggage)\s*[:\-]?\s*(\d+\s*(?:kg|piece|pieces|pcs|pc)[^\n,;]{0,25})/i,
-    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|\d{2}\s*kg(?:\s*\([^)]+\))?)\b/i,
+    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|(?:\d+\s*[x*]\s*)?\d{2}\s*kg(?:\s*\([^)]+\))?)\s*(?:check[-\s]?in|checked)/i,
+    /(?:Check[-\s]?in\s*Baggage|Checked\s*Baggage|Baggage)\s*[:\-\n]?\s*((?:\d+\s*[x*]\s*)?\d{2}\s*kg|\d+\s*(?:piece|pieces|pcs|pc)[^\n,;]{0,25})/i,
+    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|(?:\d+\s*[x*]\s*)?\d{2}\s*kg(?:\s*\([^)]+\))?)\b/i,
   ];
   for (const bp of bagPatterns) {
     const bm = nonMetadataText.match(bp);
@@ -513,7 +515,7 @@ export function parseTicketText(
   // 9. Passenger Names & Pax Count (support multi-line wrapped surnames like "Mr ABDUL SHEMEER \n CHIRALAKKANDY")
   const foundNames: string[] = [];
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = lines[i].replace(/\s+(?:E-?Ticket|Ticket\s*No|Seat|Cabin|Baggage|PNR)\b.*$/i, "").trim();
     const titleMatch = line.match(/\b(?:MR|MRS|MS|MISS|MSTR|MASTER|DR)\.?\s+([A-Z][A-Z\s.]{2,45})/i);
     if (titleMatch) {
       let rawFull = titleMatch[1];
@@ -650,10 +652,10 @@ export function mapParsedTicketToCustomFields(
       val = parsed.returnDate || "";
     } else if (low.includes("sector") || low.includes("route") || low.includes("destination")) {
       val = parsed.sector || "";
+    } else if (low.includes("pnr") || low.includes("booking ref") || low.includes("reservation") || low.includes("reference") || low.includes("confirmation") || low.includes("arn") || low.includes("file")) {
+      val = parsed.pnr || "";
     } else if (low.includes("flight no") || low.includes("flight number") || low.includes("train no") || low.includes("bus no") || (low.includes("flight") && (low.includes("no") || low.includes("number")))) {
       val = parsed.flightNo || "";
-    } else if (low.includes("pnr") || low.includes("reference") || low.includes("confirmation") || low.includes("arn") || low.includes("file")) {
-      val = parsed.pnr || "";
     } else if (low.includes("passport")) {
       val = parsed.passportNo || "";
     } else if (fld.type === "time" && (low.includes("arr") || low.includes("arriv"))) {

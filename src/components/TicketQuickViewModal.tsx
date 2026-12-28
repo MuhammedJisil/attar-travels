@@ -149,10 +149,10 @@ export default function TicketQuickViewModal({
                       const low = fld.name.toLowerCase();
                       let displayVal = val;
                       if (!displayVal) {
-                        if (low.includes("flight no") || low.includes("train no") || low.includes("number")) {
+                        if (low.includes("pnr") || low.includes("booking ref") || low.includes("reservation") || low.includes("reference") || low.includes("arn")) {
+                          displayVal = booking.pnr || custom["Airline PNR"] || "";
+                        } else if (low.includes("flight no") || low.includes("train no") || (low.includes("number") && !low.includes("passport"))) {
                           displayVal = booking.flightNo || "";
-                        } else if (low.includes("pnr") || low.includes("reference") || low.includes("arn")) {
-                          displayVal = booking.pnr || "";
                         } else if (low.includes("passport")) {
                           displayVal = booking.passportNo || "";
                         } else if (low.includes("dep") && (low.includes("time") || low.includes("departure"))) {

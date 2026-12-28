@@ -176,10 +176,10 @@ export default function BookingModal({
           if (mergedCustom[f.name] !== undefined && mergedCustom[f.name] !== "") continue;
           const low = f.name.toLowerCase();
 
-          if ((low.includes("flight no") || low.includes("train no") || low.includes("bus no") || low.includes("number")) && booking.flightNo) {
+          if ((low.includes("pnr") || low.includes("booking ref") || low.includes("reservation") || low.includes("arn") || low.includes("reference") || low.includes("ref")) && (booking.pnr || mergedCustom["Airline PNR"])) {
+            mergedCustom[f.name] = mergedCustom["Airline PNR"] || booking.pnr || "";
+          } else if ((low.includes("flight no") || low.includes("train no") || low.includes("bus no") || low.includes("flight number") || (low.includes("number") && !low.includes("passport") && !low.includes("reservation") && !low.includes("reference") && !low.includes("file"))) && booking.flightNo) {
             mergedCustom[f.name] = booking.flightNo;
-          } else if ((low.includes("pnr") || low.includes("arn") || low.includes("reference") || low.includes("ref")) && booking.pnr) {
-            mergedCustom[f.name] = booking.pnr;
           } else if (low.includes("passport") && booking.passportNo) {
             mergedCustom[f.name] = booking.passportNo;
           } else if ((low.includes("dep") || low.includes("departure")) && depPart) {
@@ -418,7 +418,7 @@ export default function BookingModal({
           genericTime = val ? formatFlightTrainTime(val) : "";
         } else if (isDateFieldValue(key, val) && low.includes("date") && !low.includes("expiry") && !low.includes("submission") && !low.includes("return") && !low.includes("due") && !low.includes("birth")) {
           resolvedTravelDate = val;
-        } else if (low.includes("pnr") || low.includes("tracking") || low.includes("consignment") || low.includes("awb") || low.includes("waybill") || low.includes("arn") || low.includes("reference") || low.includes("file number") || low.includes("confirmation")) {
+        } else if (low.includes("pnr") || low.includes("booking ref") || low.includes("reservation") || low.includes("tracking") || low.includes("consignment") || low.includes("awb") || low.includes("waybill") || low.includes("arn") || low.includes("reference") || low.includes("file number") || low.includes("confirmation")) {
           resolvedPnr = val ? val.toUpperCase() : "";
         } else if (low.includes("flight no") || low.includes("flight number") || low.includes("train no") || low.includes("train number") || low.includes("bus no") || low.includes("awb no") || low.includes("package code") || low.includes("ticket no") || low.includes("voucher") || (low.includes("flight") && (low.includes("number") || low.includes("no")))) {
           resolvedFlightNo = val;
@@ -977,7 +977,7 @@ export default function BookingModal({
                                 const textVal = e.target.value;
                                 setCustomFieldValues((prev) => ({ ...prev, [fld.name]: textVal }));
                                 const low = fld.name.toLowerCase();
-                                if (low.includes("pnr") || low.includes("arn") || low.includes("reference") || low.includes("file number")) {
+                                if (low.includes("pnr") || low.includes("booking ref") || low.includes("reservation") || low.includes("arn") || low.includes("reference") || low.includes("file number")) {
                                   setPnr(textVal.toUpperCase());
                                 }
                                 if (low.includes("sector") || low.includes("route") || low.includes("destination") || low.includes("hotel") || low.includes("package")) {

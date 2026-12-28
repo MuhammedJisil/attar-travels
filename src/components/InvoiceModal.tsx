@@ -75,7 +75,7 @@ function buildDefaultInvoiceState(booking: Booking, settings: AgencySettings): I
 
   const isFakeAutoPnr = booking.pnr && /^(CCJ|ATT|TRV)-\d+$/i.test(booking.pnr);
   const realPnr = !isFakeAutoPnr ? booking.pnr : "";
-  const customRef = Object.entries(custom).find(([k]) => /tracking|consignment|awb|waybill|arn|file|pnr|ref/i.test(k))?.[1] || "";
+  const customRef = Object.entries(custom).find(([k]) => /tracking|consignment|awb|waybill|arn|file|pnr|booking\s*ref|reservation|ref/i.test(k))?.[1] || "";
   const displayTrackingOrRef = realPnr || customRef;
 
   let sectionTitle = serviceConfig.title || `${booking.serviceType?.name || "Service"} Details`;
@@ -202,7 +202,7 @@ function buildDefaultInvoiceState(booking: Booking, settings: AgencySettings): I
         const fn = fld.name.toLowerCase();
         if (/portal|supplier|provider|carrier/i.test(fn)) val = booking.portal || "";
         else if (/sector|route|destination|city/i.test(fn)) val = booking.sector || "";
-        else if (/pnr|tracking|ref|consignment|awb/i.test(fn)) val = realPnr || "";
+        else if (/pnr|booking\s*ref|reservation|tracking|ref|consignment|awb/i.test(fn)) val = realPnr || "";
       }
       const strVal = val ? String(val).trim() : "";
       if (strVal && strVal !== "—") {

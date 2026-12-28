@@ -102,8 +102,8 @@ export const DEFAULT_TEMPLATES: Record<ServiceTemplateType, ServiceFieldDefiniti
     routePlaceholder: "e.g. CCJ (Calicut) - DXB (Dubai)",
     numberLabel: "Flight Number",
     numberPlaceholder: "e.g. EK 532 / IX 343",
-    pnrLabel: "Airline PNR (6 Digits)",
-    pnrPlaceholder: "e.g. Z7K9PL",
+    pnrLabel: "Airline PNR / Booking Ref No / Reservation Number",
+    pnrPlaceholder: "e.g. Z7K9PL / CCVLKG",
     timeLabel: "Flight Departure Time",
     hasTime: true,
     dateLabel: "Travel / Departure Date",
@@ -137,7 +137,7 @@ Wishing you a safe and pleasant journey! 🌟
       { id: "f_atime", name: "Flight Arrival Time", type: "time" },
       { id: "f_route", name: "Sector / Route", type: "text", required: true, placeholder: "e.g. CCJ - DXB" },
       { id: "f_no", name: "Flight Number", type: "text", placeholder: "e.g. EK 532" },
-      { id: "f_pnr", name: "Airline PNR", type: "text", required: true, placeholder: "e.g. Z7K9PL" },
+      { id: "f_pnr", name: "Airline PNR / Booking Ref No / Reservation Number", type: "text", required: true, placeholder: "e.g. Z7K9PL / CCVLKG" },
       { id: "f_rdate", name: "Return Date (Optional)", type: "date" },
     ],
   },
@@ -423,9 +423,19 @@ export function getServiceFieldConfig(service?: ServiceType | null): ServiceFiel
     try {
       const parsed = JSON.parse(service.description);
       const base = DEFAULT_TEMPLATES[parsed.template as ServiceTemplateType] || DEFAULT_TEMPLATES.custom;
-      const mergedFields: CustomFieldDefinition[] = parsed.customFields ? [...parsed.customFields] : (base.customFields ? [...base.customFields] : []);
+      const rawMergedFields: CustomFieldDefinition[] = parsed.customFields ? [...parsed.customFields] : (base.customFields ? [...base.customFields] : []);
 
       const isFlight = (parsed.template === "flight") || (service.name && /flight|ticket|airline|air/i.test(service.name));
+      const mergedFields: CustomFieldDefinition[] = rawMergedFields.map((f) => {
+        if (isFlight && /^airline\s*pnr$/i.test(f.name.trim())) {
+          return {
+            ...f,
+            name: "Airline PNR / Booking Ref No / Reservation Number",
+            placeholder: !f.placeholder || f.placeholder === "e.g. Z7K9PL" ? "e.g. Z7K9PL / CCVLKG" : f.placeholder,
+          };
+        }
+        return f;
+      });
       if (isFlight && mergedFields.length > 0) {
         const hasDep = mergedFields.some((f) => /dep|departure/i.test(f.name) && f.type === "time");
         if (!hasDep) {
@@ -449,9 +459,9 @@ export function getServiceFieldConfig(service?: ServiceType | null): ServiceFiel
         || mandatoryFields.find((f) => f.type === "text" && !/pnr|track|ref|awb|arn|file|no|num|code/i.test(f.name))
         || mergedFields.find((f) => /route|sector|destination|delivery|city/i.test(f.name));
 
-      const pFld = mandatoryFields.find((f) => /pnr|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
+      const pFld = mandatoryFields.find((f) => /pnr|booking\s*ref|reservation|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
         || mandatoryFields.find((f) => /code|id|number|no/i.test(f.name) && !/flight|train|bus/i.test(f.name))
-        || mergedFields.find((f) => /pnr|track|consignment|awb|waybill|arn|file|ref/i.test(f.name));
+        || mergedFields.find((f) => /pnr|booking\s*ref|reservation|track|consignment|awb|waybill|arn|file|ref/i.test(f.name));
 
       const dFld = mandatoryFields.find((f) => f.type === "date" && !/expiry|return|birth/i.test(f.name))
         || mandatoryFields.find((f) => f.type === "date")
@@ -1023,7 +1033,7 @@ export function formatCustomWhatsAppMessage(
 
   const isFlight = isFlightOrTravelService(booking.serviceType as any);
   const isFakeAutoPnr = !isFlight && booking.pnr && /^(CCJ|ATT|TRV)-\d+$/i.test(booking.pnr);
-  const customRef = Object.entries(custom).find(([k]) => /tracking|consignment|awb|waybill|arn|file|pnr|ref/i.test(k))?.[1];
+  const customRef = Object.entries(custom).find(([k]) => /tracking|consignment|awb|waybill|arn|file|pnr|booking\s*ref|reservation|ref/i.test(k))?.[1];
   const pnrVal = (!isFakeAutoPnr && booking.pnr) ? booking.pnr : (customRef || "—");
 
   const customRoute = Object.entries(custom).find(([k]) => /route|destination|delivery|city|hotel|package|item/i.test(k))?.[1];
@@ -1087,7 +1097,7 @@ export function formatCustomWhatsAppMessage(
       let fallback = "";
       if (rawKey.includes("flight no") || rawKey.includes("flight number") || rawKey.includes("train no") || rawKey.includes("bus no")) {
         fallback = booking.flightNo || "";
-      } else if (rawKey.includes("pnr") || rawKey.includes("arn") || rawKey.includes("tracking")) {
+      } else if (rawKey.includes("pnr") || rawKey.includes("booking ref") || rawKey.includes("reservation") || rawKey.includes("reference") || rawKey.includes("arn") || rawKey.includes("tracking")) {
         fallback = pnrVal !== "—" ? pnrVal : "";
       } else if (rawKey.includes("sector") || rawKey.includes("route") || rawKey.includes("destination")) {
         fallback = routeVal !== "—" ? routeVal : "";

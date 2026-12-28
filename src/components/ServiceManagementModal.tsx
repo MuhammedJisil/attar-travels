@@ -323,9 +323,9 @@ export default function ServiceManagementModal({
       || mandatoryFields.find((f) => f.type === "text" && !/pnr|track|ref|awb|arn|file|no|num|code/i.test(f.name))
       || validCustomFields.find((f) => /route|sector|destination|delivery|city/i.test(f.name));
 
-    const pFld = mandatoryFields.find((f) => /pnr|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
+    const pFld = mandatoryFields.find((f) => /pnr|booking\s*ref|reservation|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
       || mandatoryFields.find((f) => /code|id|number|no/i.test(f.name) && !/flight|train|bus/i.test(f.name))
-      || validCustomFields.find((f) => /pnr|track|consignment|awb|waybill|arn|file|ref/i.test(f.name));
+      || validCustomFields.find((f) => /pnr|booking\s*ref|reservation|track|consignment|awb|waybill|arn|file|ref/i.test(f.name));
 
     const dFld = mandatoryFields.find((f) => f.type === "date" && !/expiry|return|birth/i.test(f.name))
       || mandatoryFields.find((f) => f.type === "date")

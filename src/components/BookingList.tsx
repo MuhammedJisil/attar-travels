@@ -137,7 +137,7 @@ function toSingleTitle(text: string): string {
   if (low.includes("appointment date")) return "APPOINTMENT DATE";
   if (low.includes("dispatch date") || low.includes("booking date")) return "BOOKING DATE";
   if (low.includes("flight no") || low.includes("flight number")) return "FLIGHT NO";
-  if (low.includes("airline pnr") || low.includes("pnr")) return "PNR";
+  if (low.includes("airline pnr") || low.includes("pnr") || low.includes("reservation") || low.includes("booking ref")) return "PNR";
   if (low.includes("tracking") || low.includes("consignment") || low.includes("waybill") || low.includes("awb")) return "TRACKING NO";
   if (low.includes("irctc")) return "IRCTC PNR";
   if (low.includes("courier") || low.includes("carrier")) return "COURIER COMPANY";
@@ -626,7 +626,7 @@ export default function BookingList({
           || mandatoryFields.find((f) => f.type === "text" && !/pnr|track|ref|awb|arn|file|no|num|code/i.test(f.name))
           || allPrimaryFields[0];
 
-        const pnrField = mandatoryFields.find((f) => /pnr|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
+        const pnrField = mandatoryFields.find((f) => /pnr|booking\s*ref|reservation|track|consignment|awb|waybill|arn|file|ref|ticket/i.test(f.name))
           || mandatoryFields.find((f) => /code|id|number|no/i.test(f.name) && !/flight|train|bus/i.test(f.name))
           || allPrimaryFields.find((f) => f.id !== routeField?.id);
 
@@ -808,7 +808,7 @@ export default function BookingList({
                                 const fn = fld.name.toLowerCase();
                                 if (/portal|supplier|carrier|network|provider/i.test(fn)) val = portalDisplay;
                                 else if (/sector|route|destination|city/i.test(fn)) val = b.sector;
-                                else if (/pnr|tracking|ref|consignment|awb|waybill/i.test(fn)) val = b.pnr;
+                                else if (/pnr|booking\s*ref|reservation|tracking|ref|consignment|awb|waybill/i.test(fn)) val = b.pnr || custom["Airline PNR"];
                                 else if (/date/i.test(fn)) {
                                   if (fn.includes("issue") && !fn.includes("dispatch")) val = b.issueDate;
                                   else if (fn.includes("expiry")) val = b.expiryDate;
