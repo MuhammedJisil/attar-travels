@@ -201,7 +201,13 @@ export function matchDropdownOption(value: string | undefined, options?: string[
 
   const contains = options.find((o) => {
     const lo = o.trim().toLowerCase();
-    return lo.includes(target) || target.includes(lo);
+    const loNoSpace = lo.replace(/\s+/g, "");
+    const targetNoSpace = target.replace(/\s+/g, "");
+    return (
+      lo.includes(target) ||
+      target.includes(lo) ||
+      (targetNoSpace.length >= 4 && (loNoSpace.includes(targetNoSpace) || targetNoSpace.includes(loNoSpace)))
+    );
   });
   if (contains) return contains;
 
@@ -380,6 +386,11 @@ export function parseTicketText(
   const dateTokenRegex =
     /\b(?:\d{4}[\/\-]\d{1,2}[\/\-]\d{1,2}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}|\d{1,2}[\s\-,.]+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s\-,.]+\d{2,4}|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t|tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)[\s\-]+\d{1,2}[\s,]+\d{2,4})\b/gi;
 
+  const isMetadataLine = (line: string) =>
+    /(?:itinerary\s+generated|generated\s+on|booked\s+on|booking\s+date|issued\s+on|date\s+of\s+issue|printed\s+on|call\s+cent(?:re|er)|helpline|chat\s+with|\(utc\)|\(gmt\)|web\s*check[-\s]*in|baggage\s+drop)/i.test(
+      line
+    );
+
   const travelDateCandidates: string[] = [];
   for (const line of lines) {
     const matches = line.match(dateTokenRegex) || [];
@@ -389,7 +400,7 @@ export function parseTicketText(
       if (/\b(?:dob|birth|passport\s*exp|expiry|valid\s*until)\b/i.test(line)) {
         continue;
       }
-      if (/\b(?:issue|issued|booked\s*on|booking\s*date)\b/i.test(line) && !/\btravel|depart|journey\b/i.test(line)) {
+      if (/\b(?:issue|issued|booked\s*on|booking\s*date|generated\s*on|printed\s*on)\b/i.test(line) && !/\btravel|depart|journey|onward\b/i.test(line)) {
         if (!result.issueDate) result.issueDate = iso;
       } else if (/\b(?:return|inbound|back)\b/i.test(line) && !/\btravel|outbound\b/i.test(line)) {
         if (!result.returnDate) result.returnDate = iso;
@@ -405,43 +416,66 @@ export function parseTicketText(
       const later = travelDateCandidates.find((d) => d > result.travelDate!);
       if (later) result.returnDate = later;
     }
+  } else if (result.issueDate) {
+    // Only if no non-metadata travel date was found anywhere, wait — keep travelDate undefined unless flight header had date
   }
 
-  // 5. Departure & Arrival Times
-  const labeledDep = text.match(/(?:Dep(?:arture)?|Dept|Depart(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
-  const labeledArr = text.match(/(?:Arr(?:ival|ivel)?|Arrive(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
+  // 5. Departure & Arrival Times (ignore PDF metadata timestamps like "Booked on ... 03:00 (UTC)" & "Generated on ... 03:02 (UTC)")
+  const nonMetadataText = lines.filter((l) => !isMetadataLine(l)).join("\n");
 
-  if (labeledDep) result.departureTime = normalizeTime24(labeledDep[1]) || undefined;
-  if (labeledArr) result.arrivalTime = normalizeTime24(labeledArr[1]) || undefined;
+  // 5a. Priority: Duration-bridged flight time pattern e.g. "14:50  4h 40m  22:00" (even across slightly offset PDF lines)
+  const durationTimeMatch = nonMetadataText.match(
+    /\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,120}?\b\d{1,2}\s*(?:h|hr|hrs)\s*(?:\d{1,2}\s*(?:m|min|mins))?\b[\s\S]{0,120}?\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b/i
+  );
+  if (durationTimeMatch) {
+    result.departureTime = normalizeTime24(durationTimeMatch[1]) || undefined;
+    result.arrivalTime = normalizeTime24(durationTimeMatch[2]) || undefined;
+  }
 
+  // 5b. Labeled Departure / Arrival times
+  if (!result.departureTime) {
+    const labeledDep = nonMetadataText.match(/(?:Dep(?:arture)?|Dept|Depart(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
+    if (labeledDep) result.departureTime = normalizeTime24(labeledDep[1]) || undefined;
+  }
+  if (!result.arrivalTime) {
+    const labeledArr = nonMetadataText.match(/(?:Arr(?:ival|ivel)?|Arrive(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
+    if (labeledArr) result.arrivalTime = normalizeTime24(labeledArr[1]) || undefined;
+  }
+
+  // 5c. Time range e.g. "14:50 - 22:00"
   if (!result.departureTime || !result.arrivalTime) {
-    const timeRange = text.match(/\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\s*(?:hrs?)?\s*[-–—→to]+\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
+    const timeRange = nonMetadataText.match(/\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\s*(?:hrs?)?\s*[-–—→to]+\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
     if (timeRange) {
       if (!result.departureTime) result.departureTime = normalizeTime24(timeRange[1]) || undefined;
       if (!result.arrivalTime) result.arrivalTime = normalizeTime24(timeRange[2]) || undefined;
     }
   }
 
-  if (!result.departureTime) {
-    const allTimes = text.match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [];
+  // 5d. Fallback: remaining HH:mm tokens strictly from non-metadata lines
+  if (!result.departureTime || !result.arrivalTime) {
+    const allTimes = nonMetadataText.match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [];
     const normalizedTimes = allTimes
       .map((t) => normalizeTime24(t))
       .filter((t): t is string => Boolean(t));
-    if (normalizedTimes.length > 0) result.departureTime = normalizedTimes[0];
-    if (!result.arrivalTime && normalizedTimes.length > 1 && normalizedTimes[1] !== normalizedTimes[0]) {
-      result.arrivalTime = normalizedTimes[1];
+    if (!result.departureTime && normalizedTimes.length > 0) {
+      result.departureTime = normalizedTimes[0];
+    }
+    if (!result.arrivalTime && normalizedTimes.length > 1) {
+      const nextDistinct = normalizedTimes.find((t) => t !== result.departureTime);
+      if (nextDistinct) result.arrivalTime = nextDistinct;
     }
   }
 
-  // 6. Baggage Allowance
+  // 6. Baggage Allowance (prefer Check-in baggage weight/pieces over cabin baggage)
   const bagPatterns = [
-    /(?:Check[-\s]?in\s*Baggage|Baggage(?:\s*Allowance)?|Free\s*Baggage|Luggage)\s*[:\-]?\s*([^\n,;]{3,35})/i,
+    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|\d{2}\s*kg(?:\s*\([^)]+\))?)\s*(?:check[-\s]?in|checked)/i,
+    /(?:Check[-\s]?in\s*Baggage|Checked\s*Baggage)\s*[:\-]?\s*(\d+\s*(?:kg|piece|pieces|pcs|pc)[^\n,;]{0,25})/i,
     /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?|\d{2}\s*kg(?:\s*\([^)]+\))?)\b/i,
   ];
   for (const bp of bagPatterns) {
-    const bm = text.match(bp);
+    const bm = nonMetadataText.match(bp);
     if (bm && bm[1]) {
-      result.baggage = bm[1].trim();
+      result.baggage = bm[1].replace(/^[+\s:,-]+/, "").trim();
       break;
     }
   }
@@ -455,19 +489,19 @@ export function parseTicketText(
 
   // 8. Portal / Airline / Supplier
   const portalHints: Array<[RegExp, string]> = [
-    [/\bALHIND\b/i, "ALHIND"],
-    [/\bAKBAR\b/i, "AKBAR"],
-    [/\bAL\s*RAYAN\b|\bALRAYAN\b/i, "AL RAYAN"],
-    [/\bRIYA\b/i, "RIYA"],
-    [/\bAIR\s*INDIA\s*EXPRESS\b/i, "AIR INDIA EXPRESS"],
-    [/\bINDIGO\b/i, "INDIGO"],
-    [/\bAIR\s*ARABIA\b/i, "AIR ARABIA"],
-    [/\bFLYNAS\b/i, "FLYNAS"],
-    [/\bSAUDIA\b/i, "SAUDIA"],
-    [/\bEMIRATES\b/i, "EMIRATES"],
-    [/\bSALAM\s*AIR\b/i, "SALAM AIR"],
-    [/\bGALILEO\b/i, "GALILEO"],
-    [/\bAMADEUS\b/i, "AMADEUS"],
+    [/\bal\s*hind|alhind/i, "ALHIND"],
+    [/\bal\s*rayan|alrayan/i, "AL RAYAN"],
+    [/\bakbar/i, "AKBAR"],
+    [/\briya\s*travel/i, "RIYA"],
+    [/\bair\s*india\s*express\b/i, "AIR INDIA EXPRESS"],
+    [/\bindigo\b/i, "INDIGO"],
+    [/\bair\s*arabia\b/i, "AIR ARABIA"],
+    [/\bflynas\b/i, "FLYNAS"],
+    [/\bsaudia\b/i, "SAUDIA"],
+    [/\bemirates\b/i, "EMIRATES"],
+    [/\bsalam\s*air\b/i, "SALAM AIR"],
+    [/\bgalileo\b/i, "GALILEO"],
+    [/\bamadeus\b/i, "AMADEUS"],
   ];
   for (const [pat, name] of portalHints) {
     if (pat.test(text)) {
@@ -476,15 +510,28 @@ export function parseTicketText(
     }
   }
 
-  // 9. Passenger Names & Pax Count
+  // 9. Passenger Names & Pax Count (support multi-line wrapped surnames like "Mr ABDUL SHEMEER \n CHIRALAKKANDY")
   const foundNames: string[] = [];
-  const titleNameRegex = /\b(?:MR|MRS|MS|MISS|MSTR|MASTER|DR)\.?\s+([A-Z][A-Z\s.]{2,45})/gi;
-  let nm: RegExpExecArray | null;
-  while ((nm = titleNameRegex.exec(text)) !== null) {
-    const cleaned = cleanPassengerName(nm[1]);
-    if (cleaned.length >= 3 && !NON_PNR_WORDS.has(cleaned.toUpperCase())) {
-      if (!foundNames.some((n) => n.toLowerCase() === cleaned.toLowerCase())) {
-        foundNames.push(cleaned);
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const titleMatch = line.match(/\b(?:MR|MRS|MS|MISS|MSTR|MASTER|DR)\.?\s+([A-Z][A-Z\s.]{2,45})/i);
+    if (titleMatch) {
+      let rawFull = titleMatch[1];
+      // Check if next line is an uppercase surname continuation (not a route, date, or keyword)
+      const nextLine = lines[i + 1];
+      if (
+        nextLine &&
+        /^[A-Z][A-Z\s]{2,30}$/.test(nextLine) &&
+        !ALL_KNOWN_AIRPORTS.has(nextLine.trim()) &&
+        !/\b(KWI|CCJ|DXB|VALUE|LITE|SEAT|NAME|ONWARD|FARE|CONFIRMED|DIRECT|CABIN|BAGGAGE|TOTAL)\b/i.test(nextLine)
+      ) {
+        rawFull = `${rawFull} ${nextLine}`;
+      }
+      const cleaned = cleanPassengerName(rawFull);
+      if (cleaned.length >= 3 && !NON_PNR_WORDS.has(cleaned.toUpperCase())) {
+        if (!foundNames.some((n) => n.toLowerCase() === cleaned.toLowerCase())) {
+          foundNames.push(cleaned);
+        }
       }
     }
   }
@@ -509,8 +556,9 @@ export function parseTicketText(
     }
   }
 
-  // 10. Phone, Email, Passport No, Total Amount
-  const phoneMatch = text.match(/(?:\+?\d{1,3}[-\s]?)?\b([6-9]\d{9}|\d{8,12})\b/);
+  // 10. Phone, Email, Passport No, Total Amount (skip airline helpline numbers)
+  const phoneLines = lines.filter((l) => !/(?:call\s*cent(?:re|er)|chat\s+with|helpline|support|080-)/i.test(l)).join("\n");
+  const phoneMatch = phoneLines.match(/(?:\+?\d{1,3}[-\s]?)?\b([6-9]\d{9}|\d{8,12})\b/);
   if (phoneMatch) {
     const digits = phoneMatch[0].replace(/[^\d+]/g, "");
     if (digits.length >= 10 && digits.length <= 14) {
@@ -588,7 +636,7 @@ export function mapParsedTicketToCustomFields(
     const low = fld.name.toLowerCase();
     let val = "";
 
-    if (low.includes("travel type") || low.includes("flight type") || low.includes("trip type") || low.includes("journey type")) {
+    if (low.includes("travel type") || low.includes("type of travel") || (low.includes("travel") && low.includes("type")) || low.includes("flight type") || low.includes("trip type") || low.includes("journey type")) {
       val = parsed.travelType || "";
     } else if (low.includes("baggage") || low.includes("luggage")) {
       val = parsed.baggage || "";

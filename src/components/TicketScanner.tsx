@@ -56,11 +56,11 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
       const page = await pdf.getPage(pageNum);
       const content = await page.getTextContent();
 
-      // Reconstruct readable lines based on Y position
+      // Reconstruct readable lines based on Y position (6pt bucket for minor alignment offsets)
       const lineMap = new Map<number, Array<{ x: number; str: string }>>();
       for (const item of content.items as Array<{ str?: string; transform?: number[] }>) {
         if (!item.str || !item.str.trim()) continue;
-        const y = Math.round((item.transform?.[5] ?? 0) / 4) * 4;
+        const y = Math.round((item.transform?.[5] ?? 0) / 6) * 6;
         const x = item.transform?.[4] ?? 0;
         if (!lineMap.has(y)) lineMap.set(y, []);
         lineMap.get(y)!.push({ x, str: item.str });
@@ -193,6 +193,7 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
         lastResult.sector ? `Sector: ${lastResult.sector}` : null,
         lastResult.travelDate ? `Date: ${lastResult.travelDate}` : null,
         lastResult.departureTime ? `Dep: ${lastResult.departureTime}` : null,
+        lastResult.arrivalTime ? `Arr: ${lastResult.arrivalTime}` : null,
         lastResult.travelType ? `${lastResult.travelType}` : null,
         lastResult.baggage ? `Bag: ${lastResult.baggage}` : null,
       ].filter(Boolean)
