@@ -57,23 +57,34 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
       const content = await page.getTextContent();
 
       // Reconstruct readable lines based on Y position (6pt bucket for minor alignment offsets)
-      const lineMap = new Map<number, Array<{ x: number; str: string }>>();
-      for (const item of content.items as Array<{ str?: string; transform?: number[] }>) {
+      const lineMap = new Map<number, Array<{ x: number; width: number; str: string }>>();
+      for (const item of content.items as Array<{ str?: string; transform?: number[]; width?: number }>) {
         if (!item.str || !item.str.trim()) continue;
         const y = Math.round((item.transform?.[5] ?? 0) / 6) * 6;
         const x = item.transform?.[4] ?? 0;
+        const width = item.width ?? 0;
         if (!lineMap.has(y)) lineMap.set(y, []);
-        lineMap.get(y)!.push({ x, str: item.str });
+        lineMap.get(y)!.push({ x, width, str: item.str });
       }
 
       const sortedYs = Array.from(lineMap.keys()).sort((a, b) => b - a);
-      const pageLines = sortedYs.map((y) =>
-        lineMap
-          .get(y)!
-          .sort((a, b) => a.x - b.x)
-          .map((i) => i.str)
-          .join(" ")
-      );
+      const pageLines = sortedYs.map((y) => {
+        const items = lineMap.get(y)!.sort((a, b) => a.x - b.x);
+        let line = "";
+        let prevEnd = 0;
+        let prevHasWidth = false;
+        for (const item of items) {
+          if (!line) {
+            line = item.str;
+          } else {
+            const gap = item.x - prevEnd;
+            line += (prevHasWidth && gap > 20 ? " | " : " ") + item.str;
+          }
+          prevHasWidth = item.width > 0;
+          prevEnd = Math.max(prevEnd, item.x + item.width);
+        }
+        return line;
+      });
       combinedText += pageLines.join("\n") + "\n";
     }
 
