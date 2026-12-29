@@ -349,6 +349,20 @@ export function parseTicketText(
     const formatted = `${code}-${num}`;
     if (!flightMatches.includes(formatted)) flightMatches.push(formatted);
   }
+  if (/salam|0\s*stops?/i.test(text)) {
+    // Common OCR digit '0' for letter 'O' in SalamAir "OV774" / "OV211"
+    const ocrOvMatches = text.matchAll(/\b0V(?:\s*[-–—]\s*|\s+)?(\d{2,4})\b/gi);
+    for (const om of ocrOvMatches) {
+      const formatted = `OV-${om[1]}`;
+      if (!flightMatches.includes(formatted)) {
+        if (flightMatches.length === 1 && text.indexOf(om[0]) < text.indexOf(flightMatches[0].replace("-", ""))) {
+          flightMatches.unshift(formatted);
+        } else {
+          flightMatches.push(formatted);
+        }
+      }
+    }
+  }
   if (flightMatches.length === 0) {
     const explicitFlt = text.match(/(?:Flight(?:\s*(?:No|Number|#))?)\s*[:\-]?\s*([A-Z0-9]{2})(?:\s*[-\s]\s*)?(\d{2,4})\b/i);
     if (explicitFlt) {
@@ -582,38 +596,47 @@ export function parseTicketText(
     );
   const nonMetadataText = cleanTimeLines.join("\n");
 
-  // 5a. Duration-bridged flight time pairs e.g. "14:50 ... 4h 40m ... 22:00" (allow spaces after colon e.g. "04: 05")
-  const durationPairRegex = /\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,200}?\b(\d{1,2})\s*(?:h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?\b[\s\S]{0,200}?\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b/gi;
-  const durationPairs: Array<{ dep: string; arr: string }> = [];
-  let dm: RegExpExecArray | null;
-  while ((dm = durationPairRegex.exec(nonMetadataText)) !== null) {
-    const dep = normalizeTime24(dm[1]);
-    const arr = normalizeTime24(dm[4]);
-    if (dep && arr) durationPairs.push({ dep, arr });
-  }
-  if (durationPairs.length > 0) {
-    result.departureTime = durationPairs[0].dep;
-    // Also check if the last leg's two trailing times are inverted by PDF Y-order relative to its duration (e.g. Flynas 01:10 vs 22:45 for 02 hr 25 min)
-    const allCleanTimes = (nonMetadataText.match(/(?:\b\d{1,2}:\s?\d{2}(?:\s*[AP]M)?|\b(?:[01]\d|2[0-3])\.\s?[0-5]\d)\b/gi) || [])
-      .map((t) => normalizeTime24(t))
-      .filter((t): t is string => Boolean(t));
-    if (!result.returnSector && flightMatches.length > 1 && allCleanTimes.length >= 4) {
-      const lastDurMatches = Array.from(nonMetadataText.matchAll(/\b(\d{1,2})\s*(?:h|hr|hrs)\s*(?:(\d{1,2})\s*(?:m|min|mins))?\b/gi));
-      const lastDur = lastDurMatches[lastDurMatches.length - 1];
-      const durMins = lastDur ? Number(lastDur[1]) * 60 + Number(lastDur[2] || 0) : null;
-      const tA = allCleanTimes[allCleanTimes.length - 2];
-      const tB = allCleanTimes[allCleanTimes.length - 1];
-      const toMins = (t: string) => {
-        const [hh, mm] = t.split(":").map(Number);
-        return hh * 60 + mm;
-      };
-      if (durMins && Math.abs(((toMins(tA) - toMins(tB) + 1440) % 1440) - durMins) <= 20 && Math.abs(((toMins(tB) - toMins(tA) + 1440) % 1440) - durMins) > 40) {
-        result.arrivalTime = tA;
-      } else {
-        result.arrivalTime = durationPairs[durationPairs.length - 1].arr;
-      }
+  // 5a. Collect clean HH:mm tokens & duration-bridged flight time pairs (allow spaces after colon e.g. "04: 05")
+  const allCleanTimes = (nonMetadataText.match(/(?:\b\d{1,2}:\s?\d{2}(?:\s*[AP]M)?|\b(?:[01]\d|2[0-3])\.\s?[0-5]\d)\b/gi) || [])
+    .map((t) => normalizeTime24(t))
+    .filter((t): t is string => Boolean(t));
+
+  const isMultiLegTransit =
+    !result.returnSector &&
+    !result.returnDate &&
+    (flightMatches.length > 1 || (result.sector ? result.sector.split("-").length >= 3 : false));
+
+  const toMins = (t: string) => {
+    const [hh, mm] = t.split(":").map(Number);
+    return hh * 60 + mm;
+  };
+
+  if (isMultiLegTransit && allCleanTimes.length >= 3) {
+    // Connecting transit trip: take origin departure (first time) and destination arrival (last time, accounting for Y-order inversions vs last leg duration)
+    result.departureTime = allCleanTimes[0];
+    const lastDurMatches = Array.from(nonMetadataText.matchAll(/\b(\d{1,2})\s*(?:h|hr|hrs)\s*(?:(\d{1,2})\s*(?:m|min|mins))?\b/gi));
+    const lastDur = lastDurMatches[lastDurMatches.length - 1];
+    const durMins = lastDur ? Number(lastDur[1]) * 60 + Number(lastDur[2] || 0) : null;
+    const tA = allCleanTimes[allCleanTimes.length - 2];
+    const tB = allCleanTimes[allCleanTimes.length - 1];
+    if (
+      allCleanTimes.length >= 4 &&
+      durMins &&
+      Math.abs(((toMins(tA) - toMins(tB) + 1440) % 1440) - durMins) <= 20 &&
+      Math.abs(((toMins(tB) - toMins(tA) + 1440) % 1440) - durMins) > 40
+    ) {
+      result.arrivalTime = tA;
     } else {
-      result.arrivalTime = durationPairs[0].arr;
+      result.arrivalTime = tB;
+    }
+  } else {
+    const durationPairRegex = /\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,200}?\b(\d{1,2})\s*(?:h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?\b[\s\S]{0,200}?\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b/gi;
+    const dm = durationPairRegex.exec(nonMetadataText);
+    if (dm) {
+      const dep = normalizeTime24(dm[1]);
+      const arr = normalizeTime24(dm[4]);
+      if (dep) result.departureTime = dep;
+      if (arr) result.arrivalTime = arr;
     }
   }
 

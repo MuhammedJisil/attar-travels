@@ -93,11 +93,11 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
       return combinedText;
     }
 
-    // Fallback for scanned image-only PDF: render page 1 at high DPI to canvas and run OCR
-    setStatusMsg("Scanned PDF detected — running high-res OCR...");
+    // Fallback for scanned image-only PDF: render page 1 to canvas (~2.0x A4 keeps thin airline font & digits crisp for OCR)
+    setStatusMsg("Scanned PDF detected — running OCR...");
     const page = await pdf.getPage(1);
     const baseViewport = page.getViewport({ scale: 1.0 });
-    const ocrScale = Math.min(2.8, Math.max(2.2, 2300 / Math.max(baseViewport.width, baseViewport.height)));
+    const ocrScale = Math.min(2.15, Math.max(1.8, 1750 / Math.max(baseViewport.width, baseViewport.height)));
     const viewport = page.getViewport({ scale: ocrScale });
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
