@@ -93,16 +93,20 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
       return combinedText;
     }
 
-    // Fallback for scanned image-only PDF: render page 1 to canvas and run OCR
-    setStatusMsg("Scanned PDF detected — running OCR...");
+    // Fallback for scanned image-only PDF: render page 1 at high DPI to canvas and run OCR
+    setStatusMsg("Scanned PDF detected — running high-res OCR...");
     const page = await pdf.getPage(1);
-    const viewport = page.getViewport({ scale: 2.0 });
+    const baseViewport = page.getViewport({ scale: 1.0 });
+    const ocrScale = Math.min(2.8, Math.max(2.2, 2300 / Math.max(baseViewport.width, baseViewport.height)));
+    const viewport = page.getViewport({ scale: ocrScale });
     const canvas = document.createElement("canvas");
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Could not initialize canvas for PDF OCR.");
 
     canvas.width = viewport.width;
     canvas.height = viewport.height;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
     await page.render({ canvasContext: ctx, viewport, canvas } as never).promise;
 
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
@@ -114,8 +118,8 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
     setStatusMsg("Scanning ticket image (offline OCR)...");
     setProgress(10);
 
-    const Tesseract = await import("tesseract.js");
-    const res = await Tesseract.recognize(input, "eng", {
+    const { createWorker } = await import("tesseract.js");
+    const worker = await createWorker("eng", undefined, {
       logger: (m) => {
         if (m.status === "recognizing text" && typeof m.progress === "number") {
           setProgress(Math.max(15, Math.round(m.progress * 100)));
@@ -124,7 +128,33 @@ export default function TicketScanner({ customers, onExtracted }: TicketScannerP
         }
       },
     });
-    return res.data.text || "";
+
+    try {
+      const resPrimary = await worker.recognize(input);
+      const primaryText = resPrimary.data.text || "";
+
+      // If key fields (especially card/badge times or origin/dest) are missing in default block mode,
+      // run a fast sparse-text pass (PSM 11) on the already-loaded worker to capture badge/icon text.
+      const quickCheck = parseTicketText(primaryText, customers);
+      if (
+        !quickCheck.departureTime ||
+        !quickCheck.arrivalTime ||
+        !quickCheck.sector ||
+        !quickCheck.pnr ||
+        !quickCheck.primaryLeadName ||
+        !quickCheck.flightNo
+      ) {
+        setStatusMsg("Extracting card & badge details...");
+        await worker.setParameters({ tessedit_pageseg_mode: "11" as never });
+        const resSparse = await worker.recognize(input);
+        const sparseText = resSparse.data.text || "";
+        return `${sparseText}\n${primaryText}`;
+      }
+
+      return primaryText;
+    } finally {
+      await worker.terminate();
+    }
   };
 
   const processFile = async (file: File) => {

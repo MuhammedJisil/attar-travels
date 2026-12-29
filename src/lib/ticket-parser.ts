@@ -179,7 +179,7 @@ function normalizeTime24(raw: string): string | null {
   const s = raw.trim().toUpperCase();
   const isPM = s.includes("PM");
   const isAM = s.includes("AM");
-  const match = s.match(/(\d{1,2})[:.](\d{2})/);
+  const match = s.match(/(\d{1,2})[:.]\s?(\d{2})/);
   if (!match) return null;
 
   let h = parseInt(match[1], 10);
@@ -373,7 +373,8 @@ export function parseTicketText(
   const fltSectionIdx = routeLines.findIndex((l) =>
     new RegExp(`\\b(${AIRLINE_CODES})(?:\\s*[-–—]\\s*|\\s+)?\\d{2,4}\\b`, "i").test(l)
   );
-  const flightSectionIdx = headerSectionIdx >= 0 ? headerSectionIdx : (fltSectionIdx > 0 ? fltSectionIdx - 1 : fltSectionIdx);
+  // Step back up to 4 lines above first flight code so headings like "KOZHIKODE TO MUSCAT" aren't sliced off
+  const flightSectionIdx = headerSectionIdx >= 0 ? headerSectionIdx : (fltSectionIdx > 0 ? Math.max(0, fltSectionIdx - 4) : fltSectionIdx);
   const prioritizedRouteText = (flightSectionIdx >= 0 ? routeLines.slice(flightSectionIdx) : routeLines).join("\n");
   const routeSearchText = prioritizedRouteText.trim().length > 20 ? prioritizedRouteText : routeLines.join("\n");
 
@@ -385,7 +386,7 @@ export function parseTicketText(
     }
   };
 
-  // Explicit route pattern like "CCJ - DXB", "COK/SHJ", "FRA - DOH", "COK to AUH"
+  // Explicit IATA route pattern like "CCJ - DXB", "COK/SHJ", "FRA - DOH", "COK to AUH"
   const explicitRouteRegex = /\b([A-Z]{3})\s*(?:[-–—→/>]+|\bto\b)\s*([A-Z]{3})(?:\s*(?:[-–—→/>]+|\bto\b)\s*([A-Z]{3}))?\b/g;
   const routeLegs: string[] = [];
   let rm: RegExpExecArray | null;
@@ -398,6 +399,29 @@ export function parseTicketText(
     }
   }
 
+  // City-to-City explicit routes like "KOZHIKODE TO MUSCAT", "MUSCAT TO DAMMAM", "Calicut (CCJ) → Dammam"
+  const findCityCode = (fragment: string): string | null => {
+    const parenCode = fragment.match(/\(([A-Z]{3})\)/);
+    if (parenCode && ALL_KNOWN_AIRPORTS.has(parenCode[1])) return parenCode[1];
+    for (const [pat, code] of CITY_TO_IATA) {
+      if (pat.test(fragment)) return code;
+    }
+    return null;
+  };
+  for (const rl of routeLines) {
+    const toMatch = rl.match(/\b([A-Za-z()\s]{3,28}?)\s+(?:to|TO|->|→)\s+([A-Za-z()\s]{3,28})/);
+    if (toMatch) {
+      const c1 = findCityCode(toMatch[1]);
+      const c2 = findCityCode(toMatch[2]);
+      if (c1 && c2 && c1 !== c2) {
+        const leg = `${c1}-${c2}`;
+        if (!routeLegs.includes(leg)) routeLegs.push(leg);
+        pushAirport(c1);
+        pushAirport(c2);
+      }
+    }
+  }
+
   // Also scan ordered occurrences of known airport codes (skipping BOM-style issue places)
   const tokenCodes = routeSearchText.match(/\b[A-Z]{3}\b/g) || [];
   for (const tc of tokenCodes) {
@@ -406,16 +430,32 @@ export function parseTicketText(
     }
   }
 
-  // City names fallback if fewer than 2 codes found
+  // City names fallback
+  const cityHits: Array<{ idx: number; code: string }> = [];
+  for (const [pat, code] of CITY_TO_IATA) {
+    const m = pat.exec(routeSearchText);
+    if (m) cityHits.push({ idx: m.index, code });
+  }
+  cityHits.sort((a, b) => a.idx - b.idx);
   if (detectedAirports.length < 2) {
-    const cityHits: Array<{ idx: number; code: string }> = [];
-    for (const [pat, code] of CITY_TO_IATA) {
-      const m = pat.exec(routeSearchText);
-      if (m) cityHits.push({ idx: m.index, code });
-    }
-    cityHits.sort((a, b) => a.idx - b.idx);
     for (const ch of cityHits) {
       pushAirport(ch.code);
+    }
+  }
+
+  // Chain multi-leg routes if leg1 ends where leg2 starts (e.g. CCJ-MCT + MCT-DMM -> CCJ-MCT-DMM)
+  if (routeLegs.length >= 2) {
+    let chained = routeLegs[0].split("-");
+    let wasTransit = false;
+    for (let li = 1; li < routeLegs.length; li++) {
+      const nextParts = routeLegs[li].split("-");
+      if (chained[chained.length - 1] === nextParts[0] && nextParts[nextParts.length - 1] !== chained[0]) {
+        chained = [...chained, ...nextParts.slice(1)];
+        wasTransit = true;
+      }
+    }
+    if (wasTransit) {
+      result.sector = chained.join("-");
     }
   }
 
@@ -425,20 +465,15 @@ export function parseTicketText(
     if (!orderedUniqueAirports.includes(ap)) orderedUniqueAirports.push(ap);
   }
 
-  if (routeLegs.length > 0) {
+  const legAirportsCount = new Set(routeLegs.flatMap((l) => l.split("-"))).size;
+  if (!result.sector && routeLegs.length > 0 && orderedUniqueAirports.length <= legAirportsCount) {
     if (routeLegs.length >= 2) {
-      const leg1 = routeLegs[0].split("-");
-      const leg2 = routeLegs[1].split("-");
-      if (leg1[leg1.length - 1] === leg2[0] && leg2[leg2.length - 1] !== leg1[0]) {
-        result.sector = [...leg1, ...leg2.slice(1)].join("-");
-      } else {
-        result.sector = routeLegs[0];
-        if (routeLegs[1] !== routeLegs[0]) result.returnSector = routeLegs[1];
-      }
+      result.sector = routeLegs[0];
+      if (routeLegs[1] !== routeLegs[0]) result.returnSector = routeLegs[1];
     } else {
       result.sector = routeLegs[0];
     }
-  } else if (detectedAirports.length >= 2) {
+  } else if (!result.sector && detectedAirports.length >= 2) {
     const isRoundTripBack = detectedAirports.length >= 3 && detectedAirports[detectedAirports.length - 1] === detectedAirports[0];
     if (isRoundTripBack && orderedUniqueAirports.length === 2) {
       result.sector = `${orderedUniqueAirports[0]}-${orderedUniqueAirports[1]}`;
@@ -547,8 +582,8 @@ export function parseTicketText(
     );
   const nonMetadataText = cleanTimeLines.join("\n");
 
-  // 5a. Duration-bridged flight time pairs e.g. "14:50 ... 4h 40m ... 22:00"
-  const durationPairRegex = /\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,200}?\b(\d{1,2})\s*(?:h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?\b[\s\S]{0,200}?\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\b/gi;
+  // 5a. Duration-bridged flight time pairs e.g. "14:50 ... 4h 40m ... 22:00" (allow spaces after colon e.g. "04: 05")
+  const durationPairRegex = /\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b[\s\S]{0,200}?\b(\d{1,2})\s*(?:h|hr|hrs)\s*(\d{1,2})?\s*(?:m|min|mins)?\b[\s\S]{0,200}?\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\b/gi;
   const durationPairs: Array<{ dep: string; arr: string }> = [];
   let dm: RegExpExecArray | null;
   while ((dm = durationPairRegex.exec(nonMetadataText)) !== null) {
@@ -559,7 +594,7 @@ export function parseTicketText(
   if (durationPairs.length > 0) {
     result.departureTime = durationPairs[0].dep;
     // Also check if the last leg's two trailing times are inverted by PDF Y-order relative to its duration (e.g. Flynas 01:10 vs 22:45 for 02 hr 25 min)
-    const allCleanTimes = (nonMetadataText.match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [])
+    const allCleanTimes = (nonMetadataText.match(/(?:\b\d{1,2}:\s?\d{2}(?:\s*[AP]M)?|\b(?:[01]\d|2[0-3])\.\s?[0-5]\d)\b/gi) || [])
       .map((t) => normalizeTime24(t))
       .filter((t): t is string => Boolean(t));
     if (!result.returnSector && flightMatches.length > 1 && allCleanTimes.length >= 4) {
@@ -573,7 +608,6 @@ export function parseTicketText(
         return hh * 60 + mm;
       };
       if (durMins && Math.abs(((toMins(tA) - toMins(tB) + 1440) % 1440) - durMins) <= 20 && Math.abs(((toMins(tB) - toMins(tA) + 1440) % 1440) - durMins) > 40) {
-        // tB -> tA fits duration better (tA is true arrival)
         result.arrivalTime = tA;
       } else {
         result.arrivalTime = durationPairs[durationPairs.length - 1].arr;
@@ -586,13 +620,13 @@ export function parseTicketText(
   // 5b. Labeled Departure / Arrival times
   if (!result.departureTime || !result.arrivalTime) {
     const depMatches = Array.from(
-      nonMetadataText.matchAll(/(?:Dep(?:arture)?|Dept|Depart(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(?:\d{1,2}[-\s]+[A-Za-z]{3,9}[-\s]+\d{2,4}\s+)?(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/gi)
+      nonMetadataText.matchAll(/(?:Dep(?:arture)?|Dept|Depart(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(?:\d{1,2}[-\s]+[A-Za-z]{3,9}[-\s]+\d{2,4}\s+)?(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)/gi)
     )
       .map((m) => normalizeTime24(m[1]))
       .filter((t): t is string => Boolean(t));
 
     const arrMatches = Array.from(
-      nonMetadataText.matchAll(/(?:Arr(?:ival|ivel)?|Arrive(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(?:\d{1,2}[-\s]+[A-Za-z]{3,9}[-\s]+\d{2,4}\s+)?(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/gi)
+      nonMetadataText.matchAll(/(?:Arr(?:ival|ivel)?|Arrive(?:s|ing)?)\s*(?:Time)?\s*[:\-–]?\s*(?:\d{1,2}[-\s]+[A-Za-z]{3,9}[-\s]+\d{2,4}\s+)?(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)/gi)
     )
       .map((m) => normalizeTime24(m[1]))
       .filter((t): t is string => Boolean(t));
@@ -607,16 +641,16 @@ export function parseTicketText(
 
   // 5c. Time range e.g. "14:50 - 22:00"
   if (!result.departureTime || !result.arrivalTime) {
-    const timeRange = nonMetadataText.match(/\b(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)\s*(?:hrs?)?\s*[-–—→to]+\s*(\d{1,2}[:.]\d{2}(?:\s*[AP]M)?)/i);
+    const timeRange = nonMetadataText.match(/\b(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)\s*(?:hrs?)?\s*[-–—→to]+\s*(\d{1,2}[:.]\s?\d{2}(?:\s*[AP]M)?)/i);
     if (timeRange) {
       if (!result.departureTime) result.departureTime = normalizeTime24(timeRange[1]) || undefined;
       if (!result.arrivalTime) result.arrivalTime = normalizeTime24(timeRange[2]) || undefined;
     }
   }
 
-  // 5d. Fallback: remaining HH:mm tokens strictly from cleaned flight text
+  // 5d. Fallback: remaining HH:mm tokens strictly from cleaned flight text (supporting "04: 05" and OCR "09.45")
   if (!result.departureTime || !result.arrivalTime) {
-    const allTimes = nonMetadataText.match(/\b\d{1,2}:\d{2}(?:\s*[AP]M)?\b/gi) || [];
+    const allTimes = nonMetadataText.match(/(?:\b\d{1,2}:\s?\d{2}(?:\s*[AP]M)?|\b(?:[01]\d|2[0-3])\.\s?[0-5]\d)\b/gi) || [];
     const normalizedTimes = allTimes
       .map((t) => normalizeTime24(t))
       .filter((t): t is string => Boolean(t));
@@ -650,8 +684,8 @@ export function parseTicketText(
   const cleanBagLines = pipeLines.filter((l) => !isMetadataLine(l));
   const bagSearchText = cleanBagLines.join("\n").replace(/(\d{2})\s*[\n|]+\s*(kg|kgs)\b/gi, "$1 $2");
   const bagPatterns = [
-    /(?:Check[-\s]?in\s*Baggage(?:\s*Onward)?|Checked\s*Baggage|Baggage(?:\s*Allowance)?)\s*[:\-\n]?\s*((?:\d+\s*(?:piece|pieces|pcs|pc)\s*[-–]\s*)?(?:(?:\d+\s*[x*]\s*)?(?:1[2-9]|[2-6]\d)\s*kg[a-z]*(?:\s*\([^)]+\)|\s*\d+\s*Piece)?|\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|\*?\s*\d+\s*(?:kg|bag)s?)?))/i,
-    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*[-–]\s*(?:1[2-9]|[2-6]\d)\s*kgs?|(?:1[2-9]|[2-6]\d)\s*kg[a-z]*(?:\s*\([^)]+\)|\s*1\s*Piece)?(?=\s*(?:check[-\s]?in|checked|\(|1\s*Piece|$|\n|\s)))/i,
+    /(?:Check[-\s]?in\s*Baggage(?:\s*Onward)?|Checked\s*Baggage|Baggage(?:\s*Allowance)?)\s*[:\-\n]?\s*((?:\d+\s*(?:piece|pieces|pcs|pc)\s*(?:[-–×x*=·]\s*)?)?(?:(?:\d+\s*[x*]\s*)?(?:1[2-9]|[2-6]\d)\s*kg[a-z]*(?:\s*\([^)]+\)|\s*\d+\s*Piece)?|\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\)|[*×x]\s*\d+\s*(?:kg|bag)s?)?))/i,
+    /\b(\d+\s*(?:piece|pieces|pcs|pc)\s*(?:[-–×x*=·]\s*)?(?:1[2-9]|[2-6]\d)\s*kgs?|(?:1[2-9]|[2-6]\d)\s*kg[a-z]*(?:\s*\([^)]+\)|\s*1\s*Piece)?(?=\s*(?:check[-\s]?in|checked|\(|1\s*Piece|$|\n|\s)))/i,
     /\b(\d+\s*[x*]\s*(?:1[2-9]|[2-6]\d)\s*kg|\b(?:1[2-9]|[2-6]\d)\s*kgs?\b|\d+\s*(?:piece|pieces|pcs|pc)\s*(?:\([^)]+\))?)\b/i,
     /\b(?:Baggage(?:'?s)?|Free)\s*[:\-\n|]?\s*(\d+\s*Pieces?)\b/i,
   ];
@@ -721,7 +755,7 @@ export function parseTicketText(
     }
   }
 
-  // Fallback Portal inference from Airline Code if PDF logo was an image (e.g. Akasa Air QP, IndiGo 6E)
+  // Fallback Portal inference from Airline Code if PDF logo was an image (e.g. Akasa Air QP, IndiGo 6E, SalamAir OV)
   if (!result.portal && result.flightNo) {
     const prefix = result.flightNo.split("-")[0];
     const codePortalMap: Record<string, string> = {
@@ -732,6 +766,7 @@ export function parseTicketText(
       QR: "QATAR AIRWAYS",
       SV: "SAUDIA",
       G9: "AIR ARABIA",
+      OV: "SALAM AIR",
       EK: "EMIRATES",
       EY: "ETIHAD",
       WY: "OMAN AIR",
@@ -741,7 +776,7 @@ export function parseTicketText(
 
   // 9. Passenger Names & Pax Count (column-aware, case-sensitive title match to avoid prose words like "miss")
   const skipPassengerLine = (line: string) =>
-    /(?:additional\s+information|rules\s+and\s+regulations|terms\s+and\s+conditions|responsible\s+for\s+any|you\s+miss\s+any|carry\s+a\s+valid|reconfirm|call\s+cent(?:re|er)|check-?in|power\s+banks|important\s+note|arrive\s+at\s+the\s+airport)/i.test(
+    /(?:additional\s+information|rules\s+and\s+regulations|terms\s+and\s+conditions|responsible\s+for\s+any|you\s+miss\s+any|carry\s+a\s+valid|reconfirm|call\s+cent(?:re|er)|check-?in\s+(?:starts|closes|counters?|online)|power\s+banks|important\s+note|arrive\s+at\s+the\s+airport)/i.test(
       line
     );
 
@@ -751,9 +786,13 @@ export function parseTicketText(
 
   for (let i = 0; i < pipeLines.length; i++) {
     const rawPipeLine = pipeLines[i];
-    if (/\b(?:PASSENGER\s*INFORMATION|PASSENGER\s*DETAILS|Passenger\s*Details|Passenger\s*Name)\b/i.test(rawPipeLine)) {
+    if (
+      /\b(?:PASSENGER\s*INFORMATION|PASSENGER\s*DETAILS|Passenger\s*Details|Passenger\s*Name)\b/i.test(rawPipeLine) ||
+      (/\bPASSENGER\b/i.test(rawPipeLine) && /\b(?:BAGGAGE|SEAT|MEAL|OTHER)\b/i.test(rawPipeLine))
+    ) {
       inPassengerSection = true;
-    } else if (/\b(?:FLIGHT\s*DETAILS|TRAVEL\s*DETAILS|Additional\s*Information|Rules\s+and\s+Regulations|Special\s+Service\s+Request|Important\s+Note|TRANSIT|DEPARTURE:|Booking\s+Reference)\b/i.test(rawPipeLine)) {
+      continue;
+    } else if (/\b(?:FLIGHT\s*DETAILS|TRAVEL\s*DETAILS|Additional\s*Information|Rules\s+and\s+Regulations|Special\s+Service\s+Request|Important\s+Note|TRANSIT|DEPARTURE:|Booking\s+Reference|LIGHT\s+FARE|MUSCAT\s+TO|KOZHIKODE\s+TO)\b/i.test(rawPipeLine)) {
       inPassengerSection = false;
     }
 
@@ -793,14 +832,34 @@ export function parseTicketText(
           }
         }
       } else if (inPassengerSection && colIdx === 0) {
-        // Capture title-less all-caps names inside PASSENGER DETAILS (e.g. Akasa "ANNAMMA SIMON")
+        // Capture title-less passenger names inside PASSENGER section (both ALL-CAPS e.g. "ANNAMMA SIMON" and Title Case e.g. "Alavi Kutty Malayan")
+        // Trim any trailing OCR column noise like "5kg Hand baggage...", "1 piece...", "Counter Check-in"
+        const leftNameOnly = cleanedCell
+          .split(/\b(?:\d+\s*(?:kg|kgs|piece|pieces|pcs|pc|pek|pece|place)|[A-Za-z0-9]*kg\b|Sk?\s+Hand|Hand\s*bag(?:gage|g|p)|Cabin|Counter|Check[-\s]?in|Under\s*seat|PASSENGER|BAGGAGE|SEAT|MEAL|OTHER|Light\s*Fare|Confirmed|Corporate)\b/i)[0]
+          .trim();
+
         if (
-          /^[A-Z][A-Z\s]{4,40}$/.test(cleanedCell) &&
-          cleanedCell.includes(" ") &&
-          !/\b(?:PASSENGER|DETAILS|INFORMATION|CORPORATE|CONFIRMED|SEGMENT|ECONOMY|VALUE|SEAT|CABIN|BAGGAGE|STATUS|GENDER|TICKET|MEAL|LOUNGE|PRIORITY|EXCESS|HAND|CHECKIN)\b/i.test(cleanedCell) &&
-          !/^(?:Mr|Mrs|Ms|Seat|Add Ons)\b/i.test(cleanedCell)
+          /^[A-Za-z][A-Za-z\s.]{3,42}$/.test(leftNameOnly) &&
+          leftNameOnly.includes(" ") &&
+          !/\b(?:PASSENGER|DETAILS|INFORMATION|CORPORATE|CONFIRMED|SEGMENT|ECONOMY|VALUE|SEAT|CABIN|BAGGAGE|STATUS|GENDER|TICKET|MEAL|LOUNGE|PRIORITY|EXCESS|HAND|CHECKIN|COUNTER|LIGHT|FARE|HAND\s*BAGGAGE|UNDER\s*SEAT|ARRIVAL|DEPARTURE)\b/i.test(leftNameOnly)
         ) {
-          const cleaned = cleanPassengerName(cleanedCell);
+          let fullName = leftNameOnly;
+          // Check next line for wrapped surname (e.g. "Alavi Kutty Malayan" + "\nAssainar")
+          if (i + 1 < pipeLines.length) {
+            const nextLeft = pipeLines[i + 1]
+              .split("|")[0]
+              .split(/\b(?:\d+\s*(?:kg|kgs|piece|pieces|pcs|pc|pek|pece|place)|Hand|Cabin|Counter|Check[-\s]?in|Under\s*seat)\b/i)[0]
+              .trim();
+            if (
+              nextLeft &&
+              /^[A-Z][a-zA-Z]{2,25}(?:\s+[A-Z][a-zA-Z]{2,25})?$/.test(nextLeft) &&
+              !ALL_KNOWN_AIRPORTS.has(nextLeft.toUpperCase()) &&
+              !/\b(?:PASSENGER|DETAILS|INFORMATION|CORPORATE|CONFIRMED|SEGMENT|ECONOMY|VALUE|SEAT|CABIN|BAGGAGE|STATUS|GENDER|TICKET|MEAL|LOUNGE|PRIORITY|EXCESS|HAND|CHECKIN|COUNTER|LIGHT|FARE|MUSCAT|KOZHIKODE|DAMMAM|TO|STOP|HRS|MINS)\b/i.test(nextLeft)
+            ) {
+              fullName = `${fullName} ${nextLeft}`;
+            }
+          }
+          const cleaned = cleanPassengerName(fullName);
           if (cleaned.length >= 4 && !sectionNames.some((n) => n.toLowerCase() === cleaned.toLowerCase())) {
             sectionNames.push(cleaned);
           }
@@ -813,8 +872,8 @@ export function parseTicketText(
   const foundNames = sectionNames.length > 0 ? sectionNames : generalNames;
 
   if (foundNames.length === 0) {
-    const labeledName = text.match(/(?:Passenger\s*(?:Name|Names)?|Travell?er\s*(?:Name|Names)?|Guest\s*Name|Name\s*of\s*Passenger)\s*[:\-]?\s*([A-Za-z][A-Za-z\s.,]{2,55})/i);
-    if (labeledName) {
+    const labeledName = text.match(/(?:Passenger\s*(?:Name|Names)?|Travell?er\s*(?:Name|Names)?|Guest\s*Name|Name\s*of\s*Passenger)\s*[:\-]\s*([A-Za-z][A-Za-z\s.,]{2,55})/i);
+    if (labeledName && !/\b(?:BAGGAGE|SEAT|MEAL|OTHER)\b/i.test(labeledName[1])) {
       const firstLine = labeledName[1].split("\n")[0];
       const cleaned = cleanPassengerName(firstLine);
       if (cleaned.length >= 3) foundNames.push(cleaned);
