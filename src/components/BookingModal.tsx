@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Booking, Customer, ServiceType } from "@/lib/types";
 import {
   X,
@@ -103,9 +103,14 @@ export default function BookingModal({
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createdTempCustomer, setCreatedTempCustomer] = useState<{ id: string; name: string; phone: string } | null>(null);
+  const submitInFlightRef = useRef(false);
 
   // Initialize or reset form
   useEffect(() => {
+    setError(null);
+    setCreatedTempCustomer(null);
+    submitInFlightRef.current = false;
     if (booking) {
       // Editing mode
       setCustomerMode("existing");
@@ -324,6 +329,8 @@ export default function BookingModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitInFlightRef.current) return;
+    submitInFlightRef.current = true;
     setError(null);
     setLoading(true);
 
@@ -351,6 +358,14 @@ export default function BookingModal({
         }
         const createdCustomer = await custRes.json();
         finalCustomerId = createdCustomer.id;
+        // Switch immediately to the newly created customer so any subsequent retry never creates duplicates
+        setCreatedTempCustomer({
+          id: createdCustomer.id,
+          name: createdCustomer.name || newCustomerName.trim(),
+          phone: createdCustomer.phone || newCustomerPhone.trim(),
+        });
+        setSelectedCustomerId(createdCustomer.id);
+        setCustomerMode("existing");
       }
 
       if (!finalCustomerId) {
@@ -531,6 +546,7 @@ export default function BookingModal({
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : "An error occurred");
     } finally {
+      submitInFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -651,6 +667,11 @@ export default function BookingModal({
                   {booking?.customer && !customers.some((c) => c.id === booking.customerId) && (
                     <option value={booking.customerId}>
                       {booking.customer.name} — ({booking.customer.phone}) {booking.customer.city ? `• ${booking.customer.city}` : ""}
+                    </option>
+                  )}
+                  {createdTempCustomer && !customers.some((c) => c.id === createdTempCustomer.id) && (
+                    <option value={createdTempCustomer.id}>
+                      {createdTempCustomer.name} — ({createdTempCustomer.phone})
                     </option>
                   )}
                   {customers.map((c) => (
@@ -1405,7 +1426,16 @@ export default function BookingModal({
         </form>
 
         {/* Modal Footer */}
-        <div className="px-6 py-4 bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between">
+        <div className="bg-slate-50 dark:bg-slate-950 border-t border-slate-200 dark:border-slate-800">
+          {error && (
+            <div className="px-6 pt-3">
+              <div className="p-2.5 bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 rounded-xl flex items-center gap-2 text-xs">
+                <AlertCircle size={15} className="shrink-0" />
+                <span>{error}</span>
+              </div>
+            </div>
+          )}
+          <div className="px-6 py-4 flex items-center justify-between">
           <button
             type="button"
             onClick={onClose}
@@ -1432,6 +1462,7 @@ export default function BookingModal({
               "Create Ticket / Booking"
             )}
           </button>
+          </div>
         </div>
       </div>
     </div>

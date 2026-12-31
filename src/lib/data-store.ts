@@ -653,95 +653,101 @@ function parseSafeDate(val: unknown): Date | null {
   return isNaN(d.getTime()) ? null : d;
 }
 
+async function generateUniqueBookingNo(): Promise<string> {
+  const year = new Date().getFullYear();
+  const prefix = `ATT-${year}-`;
+  if (hasDatabase()) {
+    try {
+      const existing = await prisma.booking.findMany({
+        where: { bookingNo: { startsWith: prefix } },
+        select: { bookingNo: true },
+      });
+      let maxSeq = 100;
+      for (const row of existing) {
+        const tail = row.bookingNo.slice(prefix.length);
+        if (/^\d+$/.test(tail)) {
+          const n = parseInt(tail, 10);
+          if (n > maxSeq) maxSeq = n;
+        }
+      }
+      return `${prefix}${String(maxSeq + 1).padStart(3, "0")}`;
+    } catch {
+      // Fallback to high-entropy suffix below if lookup fails
+    }
+  }
+  return `${prefix}${Math.floor(10000 + Math.random() * 90000)}`;
+}
+
 export async function createBooking(data: Partial<Booking>): Promise<Booking> {
   const totalAmount = Number(data.totalAmount) || 0;
   const paidAmount = Number(data.paidAmount) || 0;
   const balanceAmount = Math.max(0, totalAmount - paidAmount);
   const paymentStatus = balanceAmount === 0 ? "Paid" : paidAmount > 0 ? "Partial" : "Pending";
 
-  const bookingNo = data.bookingNo || `ATT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+  const hasExplicitBookingNo = Boolean(data.bookingNo && String(data.bookingNo).trim());
+  let bookingNo = hasExplicitBookingNo
+    ? String(data.bookingNo).trim()
+    : await generateUniqueBookingNo();
 
   if (hasDatabase()) {
-    try {
-      return (await prisma.booking.create({
-        data: {
-          bookingNo,
-          customerId: data.customerId!,
-          serviceTypeId: data.serviceTypeId!,
-          issueDate: parseSafeDate(data.issueDate),
-          travelDate: parseSafeDate(data.travelDate),
-          returnDate: parseSafeDate(data.returnDate),
-          sector: data.sector?.trim() || null,
-          flightNo: data.flightNo?.trim() || null,
-          pnr: data.pnr ? data.pnr.toUpperCase().trim() : null,
-          flightTime: data.flightTime?.trim() || null,
-          portal: data.portal?.trim() || null,
-          passengerCount: Number(data.passengerCount) || 1,
-          passengerNames: data.passengerNames?.trim() || null,
-          passportNo: data.passportNo?.trim() || null,
-          submissionDate: parseSafeDate(data.submissionDate),
-          expiryDate: parseSafeDate(data.expiryDate),
-          status: data.status || "Confirmed",
-          alertNotes: data.alertNotes?.trim() || null,
-          totalAmount,
-          paidAmount,
-          balanceAmount,
-          dueDate: parseSafeDate(data.dueDate),
-          paymentStatus,
-          notes: data.notes?.trim() || null,
-        },
-        include: {
-          customer: true,
-          serviceType: true,
-        },
-      })) as unknown as Booking;
-    } catch (e: unknown) {
-      console.error("Prisma error in createBooking:", e);
-      const isMissingTable = (e as { code?: string })?.code === "P2021";
-      if (isMissingTable) {
-        await ensureDatabaseTables();
-        try {
-          return (await prisma.booking.create({
-            data: {
-              bookingNo,
-              customerId: data.customerId!,
-              serviceTypeId: data.serviceTypeId!,
-              issueDate: parseSafeDate(data.issueDate),
-              travelDate: parseSafeDate(data.travelDate),
-              returnDate: parseSafeDate(data.returnDate),
-              sector: data.sector?.trim() || null,
-              flightNo: data.flightNo?.trim() || null,
-              pnr: data.pnr ? data.pnr.toUpperCase().trim() : null,
-              flightTime: data.flightTime?.trim() || null,
-              portal: data.portal?.trim() || null,
-              passengerCount: Number(data.passengerCount) || 1,
-              passengerNames: data.passengerNames?.trim() || null,
-              passportNo: data.passportNo?.trim() || null,
-              submissionDate: parseSafeDate(data.submissionDate),
-              expiryDate: parseSafeDate(data.expiryDate),
-              status: data.status || "Confirmed",
-              alertNotes: data.alertNotes?.trim() || null,
-              totalAmount,
-              paidAmount,
-              balanceAmount,
-              dueDate: parseSafeDate(data.dueDate),
-              paymentStatus,
-              notes: data.notes?.trim() || null,
-            },
-            include: {
-              customer: true,
-              serviceType: true,
-            },
-          })) as unknown as Booking;
-        } catch (retryErr) {
-          console.error("Retry createBooking failed:", retryErr);
-        }
-      }
+    const buildPrismaCreateData = (targetBookingNo: string) => ({
+      bookingNo: targetBookingNo,
+      customerId: data.customerId!,
+      serviceTypeId: data.serviceTypeId!,
+      issueDate: parseSafeDate(data.issueDate),
+      travelDate: parseSafeDate(data.travelDate),
+      returnDate: parseSafeDate(data.returnDate),
+      sector: data.sector?.trim() || null,
+      flightNo: data.flightNo?.trim() || null,
+      pnr: data.pnr ? data.pnr.toUpperCase().trim() : null,
+      flightTime: data.flightTime?.trim() || null,
+      portal: data.portal?.trim() || null,
+      passengerCount: Number(data.passengerCount) || 1,
+      passengerNames: data.passengerNames?.trim() || null,
+      passportNo: data.passportNo?.trim() || null,
+      submissionDate: parseSafeDate(data.submissionDate),
+      expiryDate: parseSafeDate(data.expiryDate),
+      status: data.status || "Confirmed",
+      alertNotes: data.alertNotes?.trim() || null,
+      totalAmount,
+      paidAmount,
+      balanceAmount,
+      dueDate: parseSafeDate(data.dueDate),
+      paymentStatus,
+      notes: data.notes?.trim() || null,
+    });
 
-      const errMsg = e instanceof Error ? e.message : String(e);
-      if ((e as { code?: string })?.code === "P1001" || errMsg.includes("Can't reach database") || isMissingTable) {
-        console.warn("Gracefully falling back to memory store for booking creation.");
-      } else {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        return (await prisma.booking.create({
+          data: buildPrismaCreateData(bookingNo),
+          include: {
+            customer: true,
+            serviceType: true,
+          },
+        })) as unknown as Booking;
+      } catch (e: unknown) {
+        const errCode = (e as { code?: string })?.code;
+        console.error(`Prisma error in createBooking (attempt ${attempt + 1}):`, e);
+
+        // Unique constraint collision on bookingNo (e.g. concurrent request or legacy duplicate):
+        // automatically pick a fresh unique bookingNo and retry immediately on the server.
+        if (errCode === "P2002" && !hasExplicitBookingNo && attempt < 4) {
+          const year = new Date().getFullYear();
+          bookingNo = `ATT-${year}-${Date.now().toString().slice(-4)}${Math.floor(10 + Math.random() * 90)}`;
+          continue;
+        }
+
+        if (errCode === "P2021") {
+          await ensureDatabaseTables();
+          continue;
+        }
+
+        const errMsg = e instanceof Error ? e.message : String(e);
+        if (errCode === "P1001" || errMsg.includes("Can't reach database")) {
+          console.warn("Gracefully falling back to memory store for booking creation.");
+          break;
+        }
         throw e;
       }
     }

@@ -233,7 +233,7 @@ export async function POST(request: Request) {
 
         if (!targetCustomerId || !targetServiceId) continue;
 
-        const bookingNo = bk.bookingNo ? formatBookingNo(bk.bookingNo) : `ATT-${new Date().getFullYear()}-${Math.floor(100 + Math.random() * 900)}`;
+        const bookingNo = bk.bookingNo ? formatBookingNo(bk.bookingNo) : `ATT-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 90000)}`;
 
         if (hasDb) {
           const existingBooking = await prisma.booking.findFirst({
